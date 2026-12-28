@@ -20,6 +20,12 @@ describe('Infinite 16x16 Regions, Epistemic NPCs, Warfare & 1000-Year Simulation
     expect(Number.isNaN(farA.elevation)).toBe(false);
     expect(farA.frontierTier).toBeGreaterThanOrEqual(5);
 
+    // Grand initial Overworld must chart 200+ tiles across the core continent including all 5 capitals!
+    expect(Object.keys(world.discovered).length).toBeGreaterThanOrEqual(200);
+    for (const f of world.factions) {
+      expect(world.discovered[`${f.capitalHex.q},${f.capitalHex.r}`]).toBe(true);
+    }
+
     // Outer region chunk (1, 0) must contain a hub, satellites, dungeons, and connecting roads!
     const outer = getRegionChunk(world, 1, 0);
     expect(outer.sites.length).toBeGreaterThanOrEqual(6);

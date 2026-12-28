@@ -92,14 +92,14 @@ export function simulatePreHistory(
     true,
   );
 
-  // Pick 5 distinct exotic races for the initial 5 factions (ensures rich Dwarf Fortress variety!)
+  // Pick 5 distinct exotic races for the initial 5 factions spread across the grand continent!
   const chosenRaces: RaceId[] = rng.shuffle(RACE_LIST.map((r) => r.id)).slice(0, 5);
   const capitalCoords = [
     { q: 0, r: 0 },
-    { q: 4, r: -4 },
-    { q: -4, r: -1 },
-    { q: -3, r: 4 },
-    { q: 4, r: 2 },
+    { q: 8, r: -7 },
+    { q: -8, r: -3 },
+    { q: -6, r: 8 },
+    { q: 9, r: 6 },
   ];
 
   const factions: Faction[] = chosenRaces.map((raceId, i) => {
@@ -171,12 +171,12 @@ export function simulatePreHistory(
     }
   }
 
-  // Place shrines for the 4 deities
+  // Place shrines for the 4 deities across the four cardinal frontiers
   const shrineCoords = [
-    { q: 2, r: -3 },
-    { q: -2, r: -3 },
-    { q: 2, r: 3 },
-    { q: -3, r: 2 },
+    { q: 4, r: -5 },
+    { q: -5, r: -5 },
+    { q: 5, r: 5 },
+    { q: -6, r: 3 },
   ];
   mythos.deities.forEach((deity, idx) => {
     const h = shrineCoords[idx];

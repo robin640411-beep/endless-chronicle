@@ -2,6 +2,7 @@ import {
   coordKey,
   hexDistance,
   hexKey,
+  hexLine,
   hexSpiral,
   regionCoordsOf,
 } from './hexMath';
@@ -57,11 +58,11 @@ export function getHexTile(world: WorldState, q: number, r: number): ResolvedHex
     siteState?.capturedByFactionId ?? site?.factionId ?? region.controllingFactionId;
 
   if (!controllingFactionId) {
-    let bestDist = 5;
+    let bestDist = 7;
     for (const f of world.factions) {
       if (f.isExtinct) continue;
       const d = hexDistance({ q, r }, f.capitalHex);
-      const radius = Math.max(2, Math.floor(f.power / 22));
+      const radius = Math.max(3, Math.floor(f.power / 15));
       if (d <= radius && d < bestDist) {
         bestDist = d;
         controllingFactionId = f.id;
@@ -323,6 +324,29 @@ export function revealAround(
   return next;
 }
 
+/**
+ * Charts the grand civilized continent on Turn 1 (or upgrades old tiny saves):
+ * - Reveals an expansive continental heartland (base radius 8 + race visionRadius, so Kenku still sees strictly further!)
+ * - Reveals all Founding Kingdom capitals and the ancient imperial highways connecting them!
+ */
+export function chartKnownContinent(
+  discovered: Record<string, boolean>,
+  center: HexCoord,
+  visionRadius: number,
+  factions: WorldState['factions'],
+): Record<string, boolean> {
+  let next = revealAround(discovered, center, 8 + visionRadius);
+  for (const f of factions) {
+    next = revealAround(next, f.capitalHex, 2);
+    for (const step of hexLine(center, f.capitalHex)) {
+      next[coordKey(step)] = true;
+      next[coordKey({ q: step.q + 1, r: step.r })] = true;
+      next[coordKey({ q: step.q, r: step.r + 1 })] = true;
+    }
+  }
+  return next;
+}
+
 export function createNewWorld(opts: CreateWorldOptions): WorldState {
   clearRegionCache();
   const cleanSeed = opts.seed.trim() || `CHRONICLE-${Date.now().toString(36).toUpperCase()}`;
@@ -453,7 +477,7 @@ export function createNewWorld(opts: CreateWorldOptions): WorldState {
     markedHexes[coordKey(vow.targetHex)] = `命願：${vow.targetName}`;
   }
 
-  const discovered = revealAround({}, startHex, raceDef.visionRadius);
+  const discovered = chartKnownContinent({}, startHex, raceDef.visionRadius, pre.factions);
 
   const era: WorldState['era'] = {
     number: pre.eraNumber,

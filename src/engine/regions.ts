@@ -135,26 +135,27 @@ export function getBaseBiome(seed: string, q: number, r: number): {
   moisture: number;
   anomaly: number;
 } {
-  const elevation = fbmNoise2D(seed, q, r, 7.5, 11);
-  const moisture = fbmNoise2D(seed, q, r, 8.2, 37);
+  // Sweeping continental noise scale so mountain chains, forests & wastes form grand geography!
+  const elevation = fbmNoise2D(seed, q, r, 11.5, 11);
+  const moisture = fbmNoise2D(seed, q, r, 12.2, 37);
   const dist = hexDistance({ q: 0, r: 0 }, { q, r });
-  const rawAnomaly = fbmNoise2D(seed, q, r, 9.0, 91);
-  const anomaly = Math.min(1, rawAnomaly * 0.65 + Math.min(0.6, dist / 42));
+  const rawAnomaly = fbmNoise2D(seed, q, r, 13.0, 91);
+  const anomaly = Math.min(1, rawAnomaly * 0.65 + Math.min(0.6, dist / 52));
 
   let biome: BiomeType;
-  if (dist >= 14 && anomaly > 0.72) {
+  if (dist >= 18 && anomaly > 0.72) {
     biome = 'star_sea';
-  } else if (dist >= 9 && anomaly > 0.63 && elevation > 0.5) {
+  } else if (dist >= 12 && anomaly > 0.63 && elevation > 0.5) {
     biome = 'megastructure_ruins';
-  } else if (dist >= 6 && anomaly > 0.59) {
+  } else if (dist >= 8 && anomaly > 0.59) {
     biome = 'crystal_rift';
-  } else if (elevation > 0.66) {
+  } else if (elevation > 0.65) {
     biome = 'highland_crags';
-  } else if (moisture < 0.34 && elevation > 0.42) {
+  } else if (moisture < 0.35 && elevation > 0.42) {
     biome = 'ashen_waste';
-  } else if (moisture > 0.66 && elevation < 0.46) {
+  } else if (moisture > 0.65 && elevation < 0.47) {
     biome = 'mist_marsh';
-  } else if (moisture > 0.52) {
+  } else if (moisture > 0.51) {
     biome = 'ancient_forest';
   } else {
     biome = 'verdant_wilds';
@@ -240,15 +241,24 @@ function buildRegionChunk(world: WorldState, rx: number, ry: number): RegionChun
     const extraSpecs: Array<{ q: number; r: number; type: SiteType }> = [
       { q: 1, r: -1, type: 'village' },
       { q: -2, r: 1, type: 'abandoned_mine' },
-      { q: 2, r: 1, type: 'catacomb' },
+      { q: 2, r: 2, type: 'catacomb' },
       { q: -1, r: -3, type: 'outpost' },
       { q: 4, r: -2, type: 'arcane_spire' },
       { q: -4, r: 2, type: 'rift_cavern' },
-      { q: 3, r: 3, type: 'village' },
+      { q: 4, r: 3, type: 'town' },
       { q: -3, r: -2, type: 'ruined_keep' },
-      { q: 0, r: 4, type: 'outpost' },
+      { q: 0, r: 5, type: 'town' },
       { q: -5, r: 0, type: 'catacomb' },
-      { q: 5, r: 1, type: 'abandoned_mine' },
+      { q: 6, r: 1, type: 'abandoned_mine' },
+      { q: 3, r: -6, type: 'village' },
+      { q: 7, r: -3, type: 'outpost' },
+      { q: 11, r: 2, type: 'ruined_keep' },
+      { q: 7, r: 9, type: 'village' },
+      { q: 12, r: 10, type: 'arcane_spire' },
+      { q: 2, r: 9, type: 'outpost' },
+      { q: 10, r: 12, type: 'catacomb' },
+      { q: 13, r: 4, type: 'town' },
+      { q: 5, r: 13, type: 'rift_cavern' },
     ];
 
     extraSpecs.forEach((spec, i) => {

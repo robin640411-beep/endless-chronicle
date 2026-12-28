@@ -55,6 +55,7 @@ import type {
   ZoneActor,
 } from '../engine/types';
 import {
+  chartKnownContinent,
   createNewWorld,
   generateCompanion,
   getHexTile,
@@ -83,6 +84,15 @@ function upgradeLegacySave(w: WorldState): WorldState {
   if (!copy.clearedZoneActorIds) copy.clearedZoneActorIds = {};
   if (!copy.usedZonePropIds) copy.usedZonePropIds = {};
   if (!copy.viewMode) copy.viewMode = 'local';
+  // Upgrade old tiny 13-tile overworld saves to the grand charted continent automatically!
+  if (Object.keys(copy.discovered).length < 100) {
+    copy.discovered = chartKnownContinent(
+      copy.discovered,
+      copy.hero.hex,
+      RACES[copy.hero.race].visionRadius,
+      copy.factions,
+    );
+  }
   if (!copy.localZone) {
     copy.localZone = generateLocalZone(copy, copy.hero.hex, 0);
   }

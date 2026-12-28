@@ -200,11 +200,11 @@ export function generateMythos(seed: string): { mythos: Mythos; creationArtifact
 
   const creationMyth = `在凡人尚未鑄劍的「${cosmogonyEraName}」，${deities[0].name}（${deities[0].domain}）與宿敵${deities[1].name}（${deities[1].domain}）於虛空死戰，碎裂的星骸化作了「${worldName}」的崇山與深淵。隨後${deities[2].name}（${deities[2].domain}）與${deities[3].name}（${deities[3].domain}）降下血脈與誓言，催生出凡人、矮人、精靈、地精、蜥蜴人、鴉人、灰燼裔與不眠鑄骸等萬族；而被眾神遺棄的畸變殘渣，則在邊疆地底化作永恆游蕩的「遺忘巨獸」。`;
 
-  // 3 Initial Mythic Titans placed at outer rings of the core continent
+  // 3 Initial Mythic Titans placed at outer rings of the sprawling core continent
   const titanCoords = [
-    { q: 6, r: -4 },
-    { q: -6, r: 3 },
-    { q: 1, r: 6 },
+    { q: 11, r: -6 },
+    { q: -10, r: 5 },
+    { q: 2, r: 11 },
   ];
   const titans: ForgottenBeastBlueprint[] = titanCoords.map((hex, i) => {
     const d = deities[i % deities.length];

@@ -39,7 +39,7 @@ import {
   hexToPixel,
   pixelToHex,
 } from '../engine/hexMath';
-import { BIOME_INFO, SITE_TYPE_LABELS } from '../engine/regions';
+import { BIOME_INFO, SITE_TYPE_LABELS, getBaseBiome } from '../engine/regions';
 import type { HexCoord, ResolvedHexTile, ZoneActor, ZoneProp } from '../engine/types';
 import { getHexTile } from '../engine/worldGen';
 import {
@@ -67,6 +67,11 @@ function getDefaultLocalZoom(): number {
   return 36;
 }
 
+function getDefaultOverworldZoom(): number {
+  if (typeof window !== 'undefined' && window.innerWidth < 640) return 26;
+  return 34;
+}
+
 export function HexMapCanvas({
   onOpenAdventureTab,
 }: {
@@ -85,7 +90,7 @@ export function HexMapCanvas({
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
-  const overworldCamRef = useRef({ x: 0, y: 0, zoom: 48 });
+  const overworldCamRef = useRef({ x: 0, y: 0, zoom: getDefaultOverworldZoom() });
   const localZoomRef = useRef(getDefaultLocalZoom());
   // Free 1-finger pan offset for Local Zone inspection (smoothly resets when hero moves)
   const localPanRef = useRef({ x: 0, y: 0 });
@@ -205,6 +210,18 @@ export function HexMapCanvas({
     overworldCamRef.current.x = p.x;
     overworldCamRef.current.y = p.y;
   }, [cameraTarget, cameraRequestNonce]);
+
+  useEffect(() => {
+    if (!world) return;
+    if (world.viewMode === 'overworld') {
+      const p = hexToPixel(world.hero.hex.q, world.hero.hex.r, overworldCamRef.current.zoom);
+      overworldCamRef.current.x = p.x;
+      overworldCamRef.current.y = p.y;
+      setZoomUi(overworldCamRef.current.zoom);
+    } else {
+      setZoomUi(localZoomRef.current);
+    }
+  }, [world?.viewMode]);
 
   // Smooth Step-by-Step Auto-Walk Runner (95ms/step for Local Zone, 150ms/step for Overworld)
   useEffect(() => {
@@ -618,7 +635,7 @@ export function HexMapCanvas({
         return;
       }
 
-      // ==================== RENDER MODE B: INFINITE SQUARE OVERWORLD MAP ====================
+      // ==================== RENDER MODE B: INFINITE CONTINENTAL OVERWORLD MAP ====================
       const size = overworldCamRef.current.zoom;
       const camX = overworldCamRef.current.x;
       const camY = overworldCamRef.current.y;
@@ -645,14 +662,36 @@ export function HexMapCanvas({
           const isHover = hoverOverworldCoordRef.current?.q === q && hoverOverworldCoordRef.current?.r === r;
 
           if (!discovered) {
-            ctx.fillStyle = markedLabel ? '#0c232a' : '#061217';
+            // Render infinite uncharted continental biome relief (Caves of Qud dark-atlas cartography!)
+            const ub = getBaseBiome(wState.seed, q, r);
+            const ubInfo = BIOME_INFO[ub.biome];
+            ctx.fillStyle = ubInfo.fillHex;
             ctx.fillRect(sx, sy, size, size);
-            ctx.strokeStyle = markedLabel ? 'rgba(163, 230, 53, 0.45)' : 'rgba(45, 212, 191, 0.08)';
-            ctx.lineWidth = 1;
-            ctx.strokeRect(sx, sy, size, size);
+            // Muted ancient-atlas fog veil so explored lands shine brightly by contrast
+            ctx.fillStyle = markedLabel ? 'rgba(12, 35, 42, 0.45)' : 'rgba(4, 11, 15, 0.62)';
+            ctx.fillRect(sx, sy, size, size);
+
+            if (size >= 20) {
+              const ubSp = BIOME_SPRITES[ub.biome];
+              blitPixelSprite(
+                ctx,
+                ubSp.grid,
+                ubSp.palette,
+                `ow_ubio_${ub.biome}`,
+                sx + size / 2,
+                sy + size / 2,
+                size * 0.86,
+                0.22,
+              );
+            }
+
+            ctx.strokeStyle = markedLabel ? 'rgba(163, 230, 53, 0.65)' : 'rgba(45, 212, 191, 0.1)';
+            ctx.lineWidth = markedLabel ? 1.5 : 1;
+            ctx.strokeRect(sx + 0.5, sy + 0.5, size - 1, size - 1);
+
             if (markedLabel) {
-              ctx.fillStyle = '#a3e635';
-              ctx.fillRect(sx + size / 2 - 3, sy + size / 2 - 3, 6, 6);
+              ctx.fillStyle = `rgba(163, 230, 53, ${0.65 + pulse * 0.35})`;
+              ctx.fillRect(sx + size / 2 - 4, sy + size / 2 - 4, 8, 8);
             }
             continue;
           }
@@ -663,31 +702,38 @@ export function HexMapCanvas({
           ctx.fillStyle = bInfo.fillHex;
           ctx.fillRect(sx, sy, size, size);
 
-          const bSprite = BIOME_SPRITES[tile.biome];
-          blitPixelSprite(
-            ctx,
-            bSprite.grid,
-            bSprite.palette,
-            `ow_bio_${tile.biome}`,
-            sx + size / 2,
-            sy + size / 2,
-            size * 0.92,
-            tile.site ? 0.3 : 0.85,
-          );
+          if (size >= 16) {
+            const bSprite = BIOME_SPRITES[tile.biome];
+            blitPixelSprite(
+              ctx,
+              bSprite.grid,
+              bSprite.palette,
+              `ow_bio_${tile.biome}`,
+              sx + size / 2,
+              sy + size / 2,
+              size * 0.92,
+              tile.site ? 0.28 : 0.85,
+            );
+          }
+
+          // Sprawling Faction Realm Color Wash & Borders!
+          if (tile.controllingFactionId && factionColors.has(tile.controllingFactionId)) {
+            const fCol = factionColors.get(tile.controllingFactionId)!;
+            ctx.fillStyle = `${fCol}22`;
+            ctx.fillRect(sx, sy, size, size);
+            ctx.strokeStyle = `${fCol}99`;
+            ctx.lineWidth = size >= 24 ? 1.4 : 1;
+            ctx.strokeRect(sx + 0.5, sy + 0.5, size - 1, size - 1);
+          } else {
+            ctx.strokeStyle = 'rgba(45, 212, 191, 0.16)';
+            ctx.lineWidth = 1;
+            ctx.strokeRect(sx + 0.5, sy + 0.5, size - 1, size - 1);
+          }
 
           if (tile.isRoad) {
             ctx.fillStyle = '#f4a261';
-            ctx.fillRect(sx + size / 2 - 3, sy + size - 7, 6, 3);
-          }
-
-          if (tile.controllingFactionId && factionColors.has(tile.controllingFactionId)) {
-            ctx.strokeStyle = `${factionColors.get(tile.controllingFactionId)!}aa`;
-            ctx.lineWidth = 1.5;
-            ctx.strokeRect(sx + 0.5, sy + 0.5, size - 1, size - 1);
-          } else {
-            ctx.strokeStyle = 'rgba(45, 212, 191, 0.18)';
-            ctx.lineWidth = 1;
-            ctx.strokeRect(sx + 0.5, sy + 0.5, size - 1, size - 1);
+            const rw = Math.max(3, Math.round(size * 0.18));
+            ctx.fillRect(sx + size / 2 - rw / 2, sy + size / 2 - rw / 2, rw, rw);
           }
 
           if (tile.site) {
@@ -698,18 +744,26 @@ export function HexMapCanvas({
               sp.palette,
               `ow_site_${tile.site.type}`,
               sx + size / 2,
-              sy + size / 2 - 2,
-              size * 0.84,
+              sy + size / 2 - (size >= 30 ? 2 : 0),
+              Math.max(12, size * 0.86),
               1,
             );
-            if (size >= 36) {
-              ctx.font = '600 10px "JetBrains Mono", "Noto Sans TC", monospace';
+            const showLabel =
+              size >= 30 ||
+              (size >= 20 && (tile.site.type === 'citadel' || tile.site.type === 'titan_lair' || tile.site.type === 'corrupted_citadel'));
+            if (showLabel) {
+              ctx.font = `600 ${size >= 30 ? 10 : 9}px "JetBrains Mono", "Noto Sans TC", monospace`;
               ctx.textAlign = 'center';
-              const label = tile.site.name.slice(0, 6);
+              const label = tile.site.name.slice(0, size >= 30 ? 6 : 4);
               const tw = ctx.measureText(label).width + 6;
               ctx.fillStyle = 'rgba(4, 13, 17, 0.92)';
-              ctx.fillRect(sx + size / 2 - tw / 2, sy + size - 14, tw, 13);
-              ctx.fillStyle = tile.site.type === 'titan_lair' ? '#ff8fa3' : '#e2f0ec';
+              ctx.fillRect(sx + size / 2 - tw / 2, sy + size - 13, tw, 12);
+              ctx.fillStyle =
+                tile.site.type === 'titan_lair' || tile.site.type === 'corrupted_citadel'
+                  ? '#ff8fa3'
+                  : tile.site.type === 'citadel'
+                    ? '#a3e635'
+                    : '#e2f0ec';
               ctx.fillText(label, sx + size / 2, sy + size - 4);
             }
           }
@@ -720,15 +774,15 @@ export function HexMapCanvas({
               WAR_SABERS_SPRITE.grid,
               WAR_SABERS_SPRITE.palette,
               'ow_war',
-              sx + size - 11,
-              sy + 11,
-              18,
+              sx + size - Math.max(6, size * 0.26),
+              sy + Math.max(6, size * 0.26),
+              Math.max(12, size * 0.45),
               1,
             );
           }
 
           if (isAdj) {
-            ctx.strokeStyle = isHover ? 'rgba(163, 230, 53, 0.98)' : 'rgba(163, 230, 53, 0.35)';
+            ctx.strokeStyle = isHover ? 'rgba(163, 230, 53, 0.98)' : 'rgba(163, 230, 53, 0.4)';
             ctx.lineWidth = isHover ? 2.5 : 1.5;
             ctx.strokeRect(sx + 1.5, sy + 1.5, size - 3, size - 3);
           }
@@ -775,18 +829,28 @@ export function HexMapCanvas({
 
   const adjustZoom = (delta: number) => {
     if (isLocal) {
-      const next = Math.max(20, Math.min(54, localZoomRef.current + delta));
+      const next = Math.max(18, Math.min(54, localZoomRef.current + delta));
       localZoomRef.current = next;
       setZoomUi(next);
     } else {
       const oldZ = overworldCamRef.current.zoom;
-      const nextZ = Math.max(28, Math.min(72, oldZ + delta));
+      const nextZ = Math.max(14, Math.min(64, oldZ + delta));
       const ratio = nextZ / oldZ;
       overworldCamRef.current.x *= ratio;
       overworldCamRef.current.y *= ratio;
       overworldCamRef.current.zoom = nextZ;
       setZoomUi(nextZ);
     }
+  };
+
+  const toggleContinentalZoom = () => {
+    const oldZ = overworldCamRef.current.zoom;
+    const nextZ = oldZ <= 20 ? getDefaultOverworldZoom() : 16;
+    const ratio = nextZ / oldZ;
+    overworldCamRef.current.x *= ratio;
+    overworldCamRef.current.y *= ratio;
+    overworldCamRef.current.zoom = nextZ;
+    setZoomUi(nextZ);
   };
 
   const handlePointerDown = (e: React.PointerEvent) => {
@@ -825,11 +889,16 @@ export function HexMapCanvas({
       if (pinchRef.current.startDist > 10) {
         const next = Math.round(pinchRef.current.startZoom * (dist / pinchRef.current.startDist));
         if (isLocal) {
-          localZoomRef.current = Math.max(20, Math.min(54, next));
+          localZoomRef.current = Math.max(18, Math.min(54, next));
           setZoomUi(localZoomRef.current);
         } else {
-          overworldCamRef.current.zoom = Math.max(28, Math.min(72, next));
-          setZoomUi(overworldCamRef.current.zoom);
+          const oldZ = overworldCamRef.current.zoom;
+          const clamped = Math.max(14, Math.min(64, next));
+          const ratio = clamped / oldZ;
+          overworldCamRef.current.x *= ratio;
+          overworldCamRef.current.y *= ratio;
+          overworldCamRef.current.zoom = clamped;
+          setZoomUi(clamped);
         }
       }
       return;
@@ -968,7 +1037,8 @@ export function HexMapCanvas({
       } else if (hexDistance(hero.hex, clicked) === 1) {
         cancelAutoWalk();
         moveToHex(clicked);
-      } else if (world.discovered[coordKey(clicked)] && hexDistance(hero.hex, clicked) <= 8) {
+      } else if (hexDistance(hero.hex, clicked) <= 24) {
+        // Tap ANYWHERE across the continent (charted or uncharted!) to auto-march there!
         const line = hexLine(hero.hex, clicked).slice(1);
         if (line.length > 0) {
           autoOverworldPathRef.current = line;
@@ -1047,6 +1117,9 @@ export function HexMapCanvas({
                   · {inspectedOverworld.site.name}
                 </span>
               )}
+            </div>
+            <div className="text-[10px] text-teal-400/90 font-numeric mt-0.5">
+              已探明 {Object.keys(world.discovered).length} 格・無限邊疆串流
             </div>
           </>
         )}
@@ -1277,6 +1350,17 @@ export function HexMapCanvas({
             >
               <LocateFixed className="w-3.5 h-3.5" />
               <span className="hidden sm:inline">定位</span>
+            </button>
+          )}
+          {!isLocal && (
+            <button
+              type="button"
+              onClick={toggleContinentalZoom}
+              className="qud-panel px-2.5 py-2 lg:py-1.5 text-[11px] font-numeric font-bold text-teal-200 hover:border-lime-400 flex items-center gap-1 cursor-pointer"
+              title="一鍵切換大陸全覽視野"
+            >
+              <Globe className="w-3.5 h-3.5 text-lime-400" />
+              <span>{overworldCamRef.current.zoom <= 20 ? '拉近' : '大陸全覽'}</span>
             </button>
           )}
           <button
