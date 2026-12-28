@@ -5,7 +5,15 @@ import { WEAPON_SKILLS } from '../items';
 import { createRng } from '../rng';
 import { advanceWorldTime } from '../simulation';
 import { createNewWorld, getHexTile } from '../worldGen';
-import { generateLocalZone, stepLocalZoneTurn, tileIndex, ZONE_H, ZONE_W } from '../zoneGen';
+import {
+  findLocalZonePath,
+  generateLocalZone,
+  getAdjacentInteractables,
+  stepLocalZoneTurn,
+  tileIndex,
+  ZONE_H,
+  ZONE_W,
+} from '../zoneGen';
 
 describe('Caves of Qud 4-Way Walkable Zones, Wandering NPCs, War Ruins & Bump-to-Combat', () => {
   it('spawns a new world directly inside the walkable Capital Citadel with buildings, props, stairs and wandering NPCs', () => {
@@ -239,5 +247,57 @@ describe('Caves of Qud 4-Way Walkable Zones, Wandering NPCs, War Ruins & Bump-to
     const edgeRes = stepLocalZoneTurn(world, 1, 0);
     expect(edgeRes.moved).toBe(false);
     expect(edgeRes.crossedEdge).toBe('e');
+  });
+
+  it('4-way BFS pathfinds around walls and through closed doors right next to tapped Forge/NPC/Enemy and exposes Nearby Interactables', () => {
+    const world = createNewWorld({
+      seed: 'qud-bfs-path-seed',
+      heroName: '米拉',
+      race: 'human',
+      classId: 'vanguard',
+      weaponFamily: 'sword',
+    });
+
+    const zone = world.localZone!;
+    const forge = zone.props.find((p) => p.kind === 'forge')!;
+    expect(forge).toBeDefined();
+
+    // Plot path from citadel courtyard spawn all the way inside the Smithy right next to the Forge (passing through closed door!)
+    const plan = findLocalZonePath(zone, forge.x, forge.y);
+    expect(plan).not.toBeNull();
+    expect(plan!.targetKind).toBe('prop');
+    expect(plan!.steps.length).toBeGreaterThan(2);
+
+    // Every step in the path must be strictly 4-way orthogonal (Manhattan step === 1)
+    let cx = zone.playerX;
+    let cy = zone.playerY;
+    for (const s of plan!.steps) {
+      expect(Math.abs(s.x - cx) + Math.abs(s.y - cy)).toBe(1);
+      cx = s.x;
+      cy = s.y;
+    }
+
+    // Final tile of path must land RIGHT NEXT TO the Forge (Manhattan distance === 1)
+    const last = plan!.steps[plan!.steps.length - 1];
+    expect(Math.abs(last.x - forge.x) + Math.abs(last.y - forge.y)).toBe(1);
+
+    // Move hero to that final adjacent spot -> getAdjacentInteractables detects the Forge!
+    zone.playerX = last.x;
+    zone.playerY = last.y;
+    const nearby = getAdjacentInteractables(zone);
+    expect(nearby.some((n) => n.id === forge.id && n.actionText === '鍛造')).toBe(true);
+
+    // Re-tapping the now-adjacent Forge reports alreadyAdjacent === true for instant 1-tap interaction!
+    const adjPlan = findLocalZonePath(zone, forge.x, forge.y);
+    expect(adjPlan?.alreadyAdjacent).toBe(true);
+
+    // Every Citadel facility (Inn Bed, Market Stall, Bounty Board) must also be reachable via 4-way BFS!
+    const fresh = generateLocalZone(world, world.hero.hex, 0);
+    for (const kind of ['forge', 'inn_bed', 'market_stall', 'bounty_board'] as const) {
+      const prop = fresh.props.find((p) => p.kind === kind)!;
+      expect(prop).toBeDefined();
+      const pPlan = findLocalZonePath(fresh, prop.x, prop.y);
+      expect(pPlan, `Citadel facility ${kind} must be reachable`).not.toBeNull();
+    }
   });
 });

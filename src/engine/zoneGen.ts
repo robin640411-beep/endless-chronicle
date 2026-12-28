@@ -455,20 +455,20 @@ export function generateLocalZone(
     fillRect(tiles, 5, 9, ZONE_W - 10, 1, 'floor_road');
     setTile(tiles, 13, 9, 'campfire');
 
-    // Interior Rooms inside Castle!
+    // Interior Rooms inside Castle (all doors open directly onto the central courtyard roads!)
     // 1. Throne Hall (North)
     buildBuilding(tiles, 10, 4, 8, 4, 'wall_stone', 'floor_stone', 's');
-    // 2. Royal Smithy & Heirloom Forge (West Wing)
-    buildBuilding(tiles, 5, 4, 5, 5, 'wall_stone', 'floor_wood', 'e');
+    // 2. Royal Smithy & Heirloom Forge (West Wing, south door onto y=9 road)
+    buildBuilding(tiles, 5, 4, 5, 5, 'wall_stone', 'floor_wood', 's');
     props.push({ id: `forge_${site.id}`, kind: 'forge', x: 6, y: 5, label: '主城鍛爐（鑄造世代傳家寶）', used: false });
-    // 3. Castle Tavern & Barracks (East Wing)
-    buildBuilding(tiles, 18, 4, 5, 5, 'wall_stone', 'floor_wood', 'w');
+    // 3. Castle Tavern & Barracks (East Wing, south door onto y=9 road)
+    buildBuilding(tiles, 18, 4, 5, 5, 'wall_stone', 'floor_wood', 's');
     props.push({ id: `inn_${site.id}`, kind: 'inn_bed', x: 21, y: 5, label: '旅店床鋪（投宿療傷）', used: false });
-    props.push({ id: `bounty_${site.id}`, kind: 'bounty_board', x: 17, y: 8, label: '王城懸賞公告欄', used: false });
-    // 4. Courtyard Market Hall (South-West)
+    props.push({ id: `bounty_${site.id}`, kind: 'bounty_board', x: 16, y: 8, label: '王城懸賞公告欄', used: false });
+    // 4. Courtyard Market Hall (South-West, north door onto y=9 road)
     buildBuilding(tiles, 5, 10, 6, 4, 'wall_wood', 'floor_wood', 'n');
     props.push({ id: `market_${site.id}`, kind: 'market_stall', x: 7, y: 12, label: '城堡市集商攤（交易物資）', used: false });
-    // 5. Castle Catacomb Stairs (South-East Vault!)
+    // 5. Castle Catacomb Stairs (South-East Vault, north door onto y=9 road)
     buildBuilding(tiles, 17, 10, 6, 4, 'wall_stone', 'floor_dungeon', 'n');
     setTile(tiles, 21, 12, 'stairs_down');
 
@@ -481,9 +481,9 @@ export function generateLocalZone(
     const npcs = getSiteNpcs(world, site);
     const homeSpots = [
       { x: 14, y: 5 }, // Lord in throne hall
-      { x: 7, y: 6 },  // Smith in forge
+      { x: 8, y: 6 },  // Smith in forge (clear of doorway at 7,8)
       { x: 12, y: 6 }, // Scholar in hall
-      { x: 19, y: 6 }, // Innkeeper in tavern
+      { x: 19, y: 6 }, // Innkeeper in tavern (clear of doorway at 20,8)
     ];
     npcs.forEach((npc, i) => {
       if (!npc.alive) return;
@@ -1113,5 +1113,343 @@ export function stepLocalZoneTurn(
     moved: true,
     bumpedEnemy: ambushedByEnemy,
     steppedStairs: landed === 'stairs_down' ? 'down' : landed === 'stairs_up' ? 'up' : undefined,
+  };
+}
+
+// ==================== MOBILE & DESKTOP TAP-TO-WALK BFS + NEARBY INTERACTABLES ====================
+
+export interface NearbyInteractable {
+  id: string;
+  kind: 'npc' | 'prop' | 'enemy' | 'stairs_down' | 'stairs_up';
+  label: string;
+  actionText: string;
+  x: number;
+  y: number;
+  dx: number;
+  dy: number;
+}
+
+const REUSABLE_PROP_KINDS = new Set<string>([
+  'forge',
+  'market_stall',
+  'bounty_board',
+  'inn_bed',
+  'shrine_altar',
+  'sarcophagus',
+  'monument_pillar',
+]);
+
+function isPropInteractive(prop: ZoneProp): boolean {
+  return !prop.used || REUSABLE_PROP_KINDS.has(prop.kind);
+}
+
+function propActionLabel(prop: ZoneProp): string {
+  switch (prop.kind) {
+    case 'forge':
+      return '鍛造';
+    case 'market_stall':
+      return '市集';
+    case 'bounty_board':
+      return '懸賞';
+    case 'inn_bed':
+      return '休整';
+    case 'chest':
+    case 'war_cache':
+      return '搜刮';
+    case 'lore_tablet':
+      return '研讀';
+    case 'shrine_altar':
+      return '參拜';
+    case 'sarcophagus':
+      return '開啟';
+    case 'monument_pillar':
+      return '瞻仰';
+    default:
+      return '互動';
+  }
+}
+
+/**
+ * Returns all interactive targets the player is currently standing on (stairs)
+ * or standing directly next to (4-way orthogonal distance === 1): NPCs, Props, Enemies.
+ */
+export function getAdjacentInteractables(zone: LocalZoneState): NearbyInteractable[] {
+  const results: NearbyInteractable[] = [];
+  const standing = getTile(zone.tiles, zone.playerX, zone.playerY);
+
+  if (standing === 'stairs_down') {
+    results.push({
+      id: `stairs_down_${zone.playerX}_${zone.playerY}`,
+      kind: 'stairs_down',
+      label: `地下第 ${zone.depth + 1} 層階梯`,
+      actionText: '下樓',
+      x: zone.playerX,
+      y: zone.playerY,
+      dx: 0,
+      dy: 0,
+    });
+  } else if (standing === 'stairs_up') {
+    results.push({
+      id: `stairs_up_${zone.playerX}_${zone.playerY}`,
+      kind: 'stairs_up',
+      label: zone.depth <= 1 ? '重返地面' : `地下第 ${zone.depth - 1} 層`,
+      actionText: '上樓',
+      x: zone.playerX,
+      y: zone.playerY,
+      dx: 0,
+      dy: 0,
+    });
+  }
+
+  const dirs: Array<[number, number]> = [
+    [0, -1],
+    [1, 0],
+    [0, 1],
+    [-1, 0],
+  ];
+
+  for (const [dx, dy] of dirs) {
+    const nx = zone.playerX + dx;
+    const ny = zone.playerY + dy;
+    if (!inBounds(nx, ny, zone.width, zone.height)) continue;
+
+    const actor = zone.actors.find((a) => a.alive && a.x === nx && a.y === ny);
+    if (actor) {
+      if (actor.kind === 'npc' && actor.npcId) {
+        results.push({
+          id: actor.id,
+          kind: 'npc',
+          label: actor.name,
+          actionText: '交談',
+          x: nx,
+          y: ny,
+          dx,
+          dy,
+        });
+      } else if (actor.kind === 'enemy') {
+        results.push({
+          id: actor.id,
+          kind: 'enemy',
+          label: actor.name,
+          actionText: '進入戰鬥',
+          x: nx,
+          y: ny,
+          dx,
+          dy,
+        });
+      }
+      continue;
+    }
+
+    const prop = zone.props.find((p) => p.x === nx && p.y === ny && isPropInteractive(p));
+    if (prop) {
+      results.push({
+        id: prop.id,
+        kind: 'prop',
+        label: prop.label,
+        actionText: propActionLabel(prop),
+        x: nx,
+        y: ny,
+        dx,
+        dy,
+      });
+    }
+  }
+
+  return results;
+}
+
+export interface LocalPathPlan {
+  steps: Array<{ x: number; y: number }>;
+  alreadyAdjacent: boolean;
+  targetKind: 'tile' | 'npc' | 'prop' | 'enemy' | 'stairs';
+  targetX: number;
+  targetY: number;
+  targetId?: string;
+  targetLabel?: string;
+}
+
+/**
+ * Pure 4-way BFS pathfinder for tap-to-walk on mobile & desktop:
+ * - Tapping an NPC, Prop, or Enemy plots the shortest 4-way path RIGHT NEXT TO that target (dist === 1),
+ *   automatically routing around walls and through closed doors!
+ * - Tapping floor or stairs plots the shortest 4-way path directly onto that tile.
+ * - Fat-finger tolerance: tapping a solid wall snaps to an adjacent NPC/prop/enemy or nearest reachable floor tile.
+ */
+export function findLocalZonePath(
+  zone: LocalZoneState,
+  rawTargetX: number,
+  rawTargetY: number,
+): LocalPathPlan | null {
+  if (!inBounds(rawTargetX, rawTargetY, zone.width, zone.height)) return null;
+
+  let targetX = rawTargetX;
+  let targetY = rawTargetY;
+
+  const findTargetEntity = (tx: number, ty: number) => {
+    const actor = zone.actors.find(
+      (a) => a.alive && a.kind !== 'companion' && a.x === tx && a.y === ty,
+    );
+    if (actor) {
+      return {
+        kind: (actor.kind === 'npc' ? 'npc' : 'enemy') as 'npc' | 'enemy',
+        id: actor.id,
+        label: actor.name,
+        x: tx,
+        y: ty,
+      };
+    }
+    const prop = zone.props.find((p) => p.x === tx && p.y === ty && isPropInteractive(p));
+    if (prop) {
+      return { kind: 'prop' as const, id: prop.id, label: prop.label, x: tx, y: ty };
+    }
+    return null;
+  };
+
+  let entity = findTargetEntity(targetX, targetY);
+  const rawTile = getTile(zone.tiles, targetX, targetY);
+
+  // Fat-finger tolerance: if user tapped a solid wall/campfire right next to an NPC or facility, snap to it!
+  if (!entity && isZoneTileSolid(rawTile) && rawTile !== 'door_closed') {
+    const cardinals: Array<[number, number]> = [
+      [0, -1],
+      [0, 1],
+      [-1, 0],
+      [1, 0],
+    ];
+    for (const [ox, oy] of cardinals) {
+      const cx = targetX + ox;
+      const cy = targetY + oy;
+      if (!inBounds(cx, cy, zone.width, zone.height)) continue;
+      const near = findTargetEntity(cx, cy);
+      if (near) {
+        entity = near;
+        targetX = cx;
+        targetY = cy;
+        break;
+      }
+    }
+  }
+
+  let targetKind: LocalPathPlan['targetKind'] = 'tile';
+  let stopAdjacent = false;
+  if (entity) {
+    targetKind = entity.kind;
+    stopAdjacent = true;
+  } else if (rawTile === 'stairs_down' || rawTile === 'stairs_up') {
+    targetKind = 'stairs';
+    stopAdjacent = false;
+  } else if (isZoneTileSolid(rawTile) && rawTile !== 'door_closed') {
+    // Tapped a solid wall with no nearby entity -> walk to closest reachable adjacent floor tile
+    stopAdjacent = true;
+  }
+
+  const startDist = Math.abs(zone.playerX - targetX) + Math.abs(zone.playerY - targetY);
+  if (stopAdjacent && startDist === 1) {
+    return {
+      steps: [],
+      alreadyAdjacent: true,
+      targetKind,
+      targetX,
+      targetY,
+      targetId: entity?.id,
+      targetLabel: entity?.label,
+    };
+  }
+  if (!stopAdjacent && startDist === 0) {
+    return {
+      steps: [],
+      alreadyAdjacent: true,
+      targetKind,
+      targetX,
+      targetY,
+    };
+  }
+
+  // Build blocked tile lookup (actors & interactive props block walking through them)
+  const blocked = new Set<string>();
+  for (const a of zone.actors) {
+    if (a.alive && a.kind !== 'companion') {
+      blocked.add(`${a.x},${a.y}`);
+    }
+  }
+  for (const p of zone.props) {
+    if (isPropInteractive(p)) {
+      blocked.add(`${p.x},${p.y}`);
+    }
+  }
+
+  const isPassable = (x: number, y: number): boolean => {
+    if (!inBounds(x, y, zone.width, zone.height)) return false;
+    if (x === zone.playerX && y === zone.playerY) return true;
+    const idx = tileIndex(x, y, zone.width);
+    if (zone.depth >= 1 && !zone.explored[idx]) return false;
+    const tk = zone.tiles[idx];
+    if (isZoneTileSolid(tk) && tk !== 'door_closed') return false;
+    if (blocked.has(`${x},${y}`)) return false;
+    return true;
+  };
+
+  // Standard 4-way BFS
+  const w = zone.width;
+  const h = zone.height;
+  const parent = new Int32Array(w * h).fill(-1);
+  const visited = new Uint8Array(w * h);
+  const startIdx = tileIndex(zone.playerX, zone.playerY, w);
+  visited[startIdx] = 1;
+
+  const queue: number[] = [startIdx];
+  let qHead = 0;
+  let goalIdx = -1;
+
+  const dirs: Array<[number, number]> = [
+    [0, -1],
+    [1, 0],
+    [0, 1],
+    [-1, 0],
+  ];
+
+  while (qHead < queue.length) {
+    const cur = queue[qHead++];
+    const cx = cur % w;
+    const cy = Math.floor(cur / w);
+
+    const dist = Math.abs(cx - targetX) + Math.abs(cy - targetY);
+    if (stopAdjacent ? dist === 1 : dist === 0) {
+      goalIdx = cur;
+      break;
+    }
+
+    for (const [dx, dy] of dirs) {
+      const nx = cx + dx;
+      const ny = cy + dy;
+      if (!inBounds(nx, ny, w, h)) continue;
+      const nIdx = tileIndex(nx, ny, w);
+      if (visited[nIdx]) continue;
+      if (!isPassable(nx, ny)) continue;
+      visited[nIdx] = 1;
+      parent[nIdx] = cur;
+      queue.push(nIdx);
+    }
+  }
+
+  if (goalIdx === -1) return null;
+
+  const steps: Array<{ x: number; y: number }> = [];
+  let trace = goalIdx;
+  while (trace !== startIdx && trace !== -1) {
+    steps.push({ x: trace % w, y: Math.floor(trace / w) });
+    trace = parent[trace];
+  }
+  steps.reverse();
+
+  return {
+    steps,
+    alreadyAdjacent: false,
+    targetKind,
+    targetX,
+    targetY,
+    targetId: entity?.id,
+    targetLabel: entity?.label,
   };
 }

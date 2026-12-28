@@ -107,7 +107,30 @@ describe('End-to-End UI Flow (Genesis -> NPC -> Tavern -> Legends -> Succession)
     clickButtonByText(container, '[Enter] 踏入此區內部');
     expect(useGameStore.getState().world!.viewMode).toBe('local');
 
-    // 4. Talk to first resident NPC & ask unknown epistemic fact!
+    // 3c. Verify Contextual Nearby Interact Bar appears when standing adjacent to Forge & opens Services tab!
+    act(() => {
+      useGameStore.setState((s) => {
+        if (!s.world?.localZone) return s;
+        const forge = s.world.localZone.props.find((p) => p.kind === 'forge');
+        if (!forge) return s;
+        return {
+          world: {
+            ...s.world,
+            localZone: {
+              ...s.world.localZone,
+              playerX: forge.x + 1,
+              playerY: forge.y,
+            },
+          },
+        };
+      });
+    });
+    expect(container.textContent).toContain('【鍛造】');
+    clickButtonByText(container, '【鍛造】');
+    expect(useGameStore.getState().requestedTownTab).toBe('services');
+
+    // 4. Switch back to 住民交談, talk to first resident NPC & ask unknown epistemic fact!
+    clickButtonByText(container, '住民交談');
     clickButtonByText(container, '交談 →');
     clickButtonByText(container, '打聽你不知道的秘密情報');
     expect(Object.keys(useGameStore.getState().world!.playerKnowledge).length).toBeGreaterThanOrEqual(1);

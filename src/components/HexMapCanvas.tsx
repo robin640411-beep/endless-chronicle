@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ArrowDown,
   ArrowDownUp,
@@ -9,9 +9,13 @@ import {
   Compass,
   DoorOpen,
   Flame,
+  Gamepad2,
   Globe,
   Heart,
   LocateFixed,
+  MessageSquare,
+  Package,
+  Swords,
   Utensils,
   Zap,
   ZoomIn,
@@ -31,13 +35,20 @@ import {
 import {
   coordKey,
   hexDistance,
+  hexLine,
   hexToPixel,
   pixelToHex,
 } from '../engine/hexMath';
 import { BIOME_INFO, SITE_TYPE_LABELS } from '../engine/regions';
 import type { HexCoord, ResolvedHexTile, ZoneActor, ZoneProp } from '../engine/types';
 import { getHexTile } from '../engine/worldGen';
-import { tileIndex } from '../engine/zoneGen';
+import {
+  findLocalZonePath,
+  getAdjacentInteractables,
+  tileIndex,
+  type LocalPathPlan,
+  type NearbyInteractable,
+} from '../engine/zoneGen';
 import { useGameStore } from '../store/gameStore';
 
 function enemyPaletteFor(actor: ZoneActor): PixelPalette {
@@ -49,6 +60,11 @@ function enemyPaletteFor(actor: ZoneActor): PixelPalette {
     if (actor.enemyMaterial.includes('泥沼')) return { 1: '#a3e635', 2: '#2dd4bf', 3: '#1a2e05', 4: '#ff4d6d' };
   }
   return base;
+}
+
+function getDefaultLocalZoom(): number {
+  if (typeof window !== 'undefined' && window.innerWidth < 640) return 28;
+  return 36;
 }
 
 export function HexMapCanvas({
@@ -70,12 +86,14 @@ export function HexMapCanvas({
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const overworldCamRef = useRef({ x: 0, y: 0, zoom: 48 });
-  const localZoomRef = useRef(36);
+  const localZoomRef = useRef(getDefaultLocalZoom());
+  // Free 1-finger pan offset for Local Zone inspection (smoothly resets when hero moves)
+  const localPanRef = useRef({ x: 0, y: 0 });
   const pointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
   const pinchRef = useRef<{ active: boolean; startDist: number; startZoom: number }>({
     active: false,
     startDist: 0,
-    startZoom: 36,
+    startZoom: localZoomRef.current,
   });
   const dragRef = useRef<{
     active: boolean;
@@ -84,6 +102,8 @@ export function HexMapCanvas({
     startY: number;
     camX: number;
     camY: number;
+    panX: number;
+    panY: number;
   }>({
     active: false,
     moved: false,
@@ -91,12 +111,93 @@ export function HexMapCanvas({
     startY: 0,
     camX: 0,
     camY: 0,
+    panX: 0,
+    panY: 0,
   });
+
+  // Active Tap-to-Walk auto-path state (Local Zone BFS + Overworld orthogonal steps)
+  const autoLocalPathRef = useRef<LocalPathPlan | null>(null);
+  const autoOverworldPathRef = useRef<HexCoord[]>([]);
+  const holdTimerRef = useRef<number | null>(null);
+  const pointerSteppedRef = useRef(false);
 
   const [hoveredOverworld, setHoveredOverworld] = useState<ResolvedHexTile | null>(null);
   const [hoveredLocalLabel, setHoveredLocalLabel] = useState<string | null>(null);
-  const [zoomUi, setZoomUi] = useState(36);
+  const [zoomUi, setZoomUi] = useState(localZoomRef.current);
+  const [showDpad, setShowDpad] = useState(true);
+  const [isAutoWalking, setIsAutoWalking] = useState(false);
+  const [isLocalPanned, setIsLocalPanned] = useState(false);
   const hoverOverworldCoordRef = useRef<HexCoord | null>(null);
+
+  const cancelAutoWalk = useCallback(() => {
+    autoLocalPathRef.current = null;
+    autoOverworldPathRef.current = [];
+    setIsAutoWalking(false);
+  }, []);
+
+  const stopDpadHold = useCallback(() => {
+    if (holdTimerRef.current !== null) {
+      window.clearInterval(holdTimerRef.current);
+      holdTimerRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      stopDpadHold();
+    };
+  }, [stopDpadHold]);
+
+  const recenterLocalCamera = useCallback(() => {
+    localPanRef.current = { x: 0, y: 0 };
+    setIsLocalPanned(false);
+  }, []);
+
+  const manualStep = useCallback(
+    (dx: number, dy: number) => {
+      cancelAutoWalk();
+      recenterLocalCamera();
+      stepLocal(dx, dy);
+    },
+    [cancelAutoWalk, recenterLocalCamera, stepLocal],
+  );
+
+  // Start press-and-hold stepping on D-Pad
+  const startDpadHold = (dx: number, dy: number) => {
+    pointerSteppedRef.current = true;
+    stopDpadHold();
+    manualStep(dx, dy);
+    holdTimerRef.current = window.setInterval(() => {
+      const st = useGameStore.getState();
+      if (
+        !st.world ||
+        st.world.worldMode !== 'adventuring' ||
+        st.world.activeCombat ||
+        st.world.activeDelve ||
+        st.world.activeEncounter ||
+        st.world.activeNpcId
+      ) {
+        stopDpadHold();
+        return;
+      }
+      st.stepLocal(dx, dy);
+    }, 155);
+  };
+
+  // Trigger interaction with a nearby NPC, Prop, Enemy, or Stairs!
+  const triggerInteractable = useCallback(
+    (item: NearbyInteractable) => {
+      cancelAutoWalk();
+      if (item.kind === 'stairs_down') {
+        descendLocalStairs();
+      } else if (item.kind === 'stairs_up') {
+        ascendLocalStairs();
+      } else {
+        stepLocal(item.dx, item.dy);
+      }
+    },
+    [ascendLocalStairs, cancelAutoWalk, descendLocalStairs, stepLocal],
+  );
 
   useEffect(() => {
     if (!cameraTarget) return;
@@ -105,7 +206,144 @@ export function HexMapCanvas({
     overworldCamRef.current.y = p.y;
   }, [cameraTarget, cameraRequestNonce]);
 
-  // Pure 4-Way Keyboard Controls (WASD / Arrow Keys / M = World Map / Enter = Stairs or Enter Building)
+  // Smooth Step-by-Step Auto-Walk Runner (95ms/step for Local Zone, 150ms/step for Overworld)
+  useEffect(() => {
+    if (!isAutoWalking) return;
+
+    const timer = window.setInterval(() => {
+      const st = useGameStore.getState();
+      const w = st.world;
+      if (
+        !w ||
+        w.worldMode !== 'adventuring' ||
+        w.activeCombat ||
+        w.activeDelve ||
+        w.activeEncounter ||
+        w.activeNpcId
+      ) {
+        cancelAutoWalk();
+        return;
+      }
+
+      // Mode A: Local Zone BFS Auto-Walk (walks right next to NPC/Prop/Enemy or onto Floor/Stairs!)
+      if (w.viewMode === 'local' && w.localZone && autoLocalPathRef.current) {
+        let plan = autoLocalPathRef.current;
+        const zone = w.localZone;
+
+        // If tracking a moving NPC or Enemy, dynamically follow its latest tile!
+        if (plan.targetId && (plan.targetKind === 'npc' || plan.targetKind === 'enemy')) {
+          const tracked = zone.actors.find((a) => a.id === plan.targetId && a.alive);
+          if (!tracked) {
+            cancelAutoWalk();
+            return;
+          }
+          const distNow = Math.abs(zone.playerX - tracked.x) + Math.abs(zone.playerY - tracked.y);
+          if (distNow === 1) {
+            // Arrived right beside the target! Stop cleanly so Nearby Interact Bar glows ready.
+            cancelAutoWalk();
+            return;
+          }
+          if (tracked.x !== plan.targetX || tracked.y !== plan.targetY) {
+            const replanned = findLocalZonePath(zone, tracked.x, tracked.y);
+            if (!replanned || replanned.steps.length === 0) {
+              cancelAutoWalk();
+              return;
+            }
+            plan = replanned;
+            autoLocalPathRef.current = replanned;
+          }
+        }
+
+        if (plan.steps.length === 0) {
+          cancelAutoWalk();
+          return;
+        }
+
+        const nextStep = plan.steps[0];
+        const dx = nextStep.x - zone.playerX;
+        const dy = nextStep.y - zone.playerY;
+
+        if (Math.abs(dx) + Math.abs(dy) !== 1) {
+          const replanned = findLocalZonePath(zone, plan.targetX, plan.targetY);
+          if (!replanned || replanned.steps.length === 0) {
+            cancelAutoWalk();
+            return;
+          }
+          autoLocalPathRef.current = replanned;
+          return;
+        }
+
+        const prevX = zone.playerX;
+        const prevY = zone.playerY;
+        const prevZoneKey = zone.zoneKey;
+        const wasClosedDoor = zone.tiles[tileIndex(nextStep.x, nextStep.y, zone.width)] === 'door_closed';
+
+        // Gently pull pan offset back toward player as hero walks
+        localPanRef.current.x *= 0.65;
+        localPanRef.current.y *= 0.65;
+        if (Math.hypot(localPanRef.current.x, localPanRef.current.y) < 3) {
+          localPanRef.current = { x: 0, y: 0 };
+          setIsLocalPanned(false);
+        }
+
+        st.stepLocal(dx, dy);
+
+        const after = useGameStore.getState().world;
+        if (
+          !after ||
+          after.viewMode !== 'local' ||
+          !after.localZone ||
+          after.localZone.zoneKey !== prevZoneKey ||
+          after.activeCombat ||
+          after.activeEncounter ||
+          after.activeNpcId
+        ) {
+          cancelAutoWalk();
+          return;
+        }
+
+        const afterZone = after.localZone;
+        if (afterZone.playerX === nextStep.x && afterZone.playerY === nextStep.y) {
+          plan.steps.shift();
+          if (plan.steps.length === 0) {
+            cancelAutoWalk();
+          }
+        } else if (wasClosedDoor && afterZone.tiles[tileIndex(nextStep.x, nextStep.y, afterZone.width)] === 'door_open') {
+          // Door just opened cleanly! Next tick will step right through it.
+        } else if (afterZone.playerX === prevX && afterZone.playerY === prevY) {
+          // Something stepped onto our path (e.g. a wandering NPC) -> replan around them once!
+          const replanned = findLocalZonePath(afterZone, plan.targetX, plan.targetY);
+          if (replanned && replanned.steps.length > 0) {
+            autoLocalPathRef.current = replanned;
+          } else {
+            cancelAutoWalk();
+          }
+        }
+        return;
+      }
+
+      // Mode B: Overworld Tap-to-Walk Stepper
+      if (w.viewMode === 'overworld' && autoOverworldPathRef.current.length > 0) {
+        const nextHex = autoOverworldPathRef.current.shift()!;
+        if (hexDistance(w.hero.hex, nextHex) === 1) {
+          st.moveToHex(nextHex);
+        } else {
+          cancelAutoWalk();
+          return;
+        }
+        if (autoOverworldPathRef.current.length === 0) {
+          cancelAutoWalk();
+        }
+        return;
+      }
+
+      cancelAutoWalk();
+    }, 95);
+
+    return () => window.clearInterval(timer);
+  }, [isAutoWalking, cancelAutoWalk]);
+
+  // Pure 4-Way Keyboard Controls (WASD / Arrow Keys / M = World Map / Enter or Space = Smart Interact)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) {
@@ -117,33 +355,55 @@ export function HexMapCanvas({
 
       if (e.key === 'w' || e.key === 'W' || e.key === 'ArrowUp') {
         e.preventDefault();
-        st.stepLocal(0, -1);
+        manualStep(0, -1);
       } else if (e.key === 's' || e.key === 'S' || e.key === 'ArrowDown') {
         e.preventDefault();
-        st.stepLocal(0, 1);
+        manualStep(0, 1);
       } else if (e.key === 'a' || e.key === 'A' || e.key === 'ArrowLeft') {
         e.preventDefault();
-        st.stepLocal(-1, 0);
+        manualStep(-1, 0);
       } else if (e.key === 'd' || e.key === 'D' || e.key === 'ArrowRight') {
         e.preventDefault();
-        st.stepLocal(1, 0);
+        manualStep(1, 0);
       } else if (e.key === 'm' || e.key === 'M') {
         e.preventDefault();
+        cancelAutoWalk();
         st.toggleViewMode();
       } else if (e.key === 'Enter' || e.key === ' ') {
         e.preventDefault();
+        cancelAutoWalk();
         if (st.world.viewMode === 'overworld') {
           st.enterCurrentZone();
         } else if (st.world.localZone) {
-          const z = st.world.localZone;
-          const tk = z.tiles[tileIndex(z.playerX, z.playerY, z.width)];
-          if (tk === 'stairs_down') st.descendLocalStairs();
-          else if (tk === 'stairs_up') st.ascendLocalStairs();
+          const nearby = getAdjacentInteractables(st.world.localZone);
+          if (nearby.length > 0) {
+            triggerInteractable(nearby[0]);
+          }
         }
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
+  }, [cancelAutoWalk, manualStep, triggerInteractable]);
+
+  const computeLocalOrigin = useCallback((vw: number, vh: number, zone: NonNullable<NonNullable<typeof world>['localZone']>) => {
+    const tSize = localZoomRef.current;
+    const mapW = zone.width * tSize;
+    const mapH = zone.height * tSize;
+
+    let originX = Math.round((vw - mapW) / 2);
+    let originY = Math.round((vh - mapH) / 2);
+    if (mapW > vw - 16) {
+      const base = vw / 2 - (zone.playerX + 0.5) * tSize;
+      const panned = base + localPanRef.current.x;
+      originX = Math.round(Math.min(16, Math.max(vw - mapW - 16, panned)));
+    }
+    if (mapH > vh - 16) {
+      const base = vh / 2 - (zone.playerY + 0.5) * tSize;
+      const panned = base + localPanRef.current.y;
+      originY = Math.round(Math.min(16, Math.max(vh - mapH - 16, panned)));
+    }
+    return { originX, originY, tSize, mapW, mapH };
   }, []);
 
   // Main Dual-Scale Caves of Qud Crisp Square-Tile Render Loop
@@ -177,37 +437,20 @@ export function HexMapCanvas({
       const vh = rect.height;
       const pulse = 0.5 + 0.5 * Math.sin(now * 0.005);
 
-      // Abyssal Salt-Teal Qud Void
       ctx.fillStyle = '#040c10';
       ctx.fillRect(0, 0, vw, vh);
 
-      // ==================== RENDER MODE A: WALKABLE LOCAL ZONE (CASTLE/TOWN/DUNGEON/RUINS) ====================
+      // ==================== RENDER MODE A: WALKABLE LOCAL ZONE ====================
       if (wState.viewMode === 'local' && wState.localZone) {
         const zone = wState.localZone;
-        const tSize = localZoomRef.current;
-        const mapW = zone.width * tSize;
-        const mapH = zone.height * tSize;
-
-        // Center whole zone if it fits viewport; otherwise smoothly follow player!
-        let originX = Math.round((vw - mapW) / 2);
-        let originY = Math.round((vh - mapH) / 2);
-        if (mapW > vw - 12) {
-          const desired = vw / 2 - (zone.playerX + 0.5) * tSize;
-          originX = Math.round(Math.min(12, Math.max(vw - mapW - 12, desired)));
-        }
-        if (mapH > vh - 12) {
-          const desired = vh / 2 - (zone.playerY + 0.5) * tSize;
-          originY = Math.round(Math.min(12, Math.max(vh - mapH - 12, desired)));
-        }
-
+        const { originX, originY, tSize, mapW, mapH } = computeLocalOrigin(vw, vh, zone);
         const sightRadius = zone.depth === 0 ? 11 : wState.hero.consumables.torch > 0 ? 6 : 3;
 
-        // Draw crisp outer frame around the walkable zone
         ctx.strokeStyle = zone.hasWarScars ? 'rgba(232, 122, 93, 0.55)' : 'rgba(45, 212, 191, 0.45)';
         ctx.lineWidth = 2;
         ctx.strokeRect(originX - 2, originY - 2, mapW + 4, mapH + 4);
 
-        // 1. Render Terrain & Architecture Tiles
+        // 1. Terrain & Architecture Tiles
         for (let y = 0; y < zone.height; y++) {
           for (let x = 0; x < zone.width; x++) {
             const idx = tileIndex(x, y, zone.width);
@@ -238,14 +481,36 @@ export function HexMapCanvas({
               alpha,
             );
 
-            // Subtle crisp grid hairline
             ctx.strokeStyle = 'rgba(45, 212, 191, 0.05)';
             ctx.lineWidth = 1;
             ctx.strokeRect(sx, sy, tSize, tSize);
           }
         }
 
-        // 2. Render Interactive Props (Chests, Forges, Market Stalls, Lore Tablets, War Caches, Shrines!)
+        // 2. Render Planned Auto-Walk Breadcrumb Path + Target Reticle!
+        const plan = autoLocalPathRef.current;
+        if (plan) {
+          for (let i = 0; i < plan.steps.length; i++) {
+            const step = plan.steps[i];
+            const sx = originX + step.x * tSize;
+            const sy = originY + step.y * tSize;
+            const isLast = i === plan.steps.length - 1;
+            ctx.fillStyle = isLast ? 'rgba(163, 230, 53, 0.88)' : 'rgba(45, 212, 191, 0.65)';
+            const dot = isLast ? 6 : 4;
+            ctx.fillRect(sx + tSize / 2 - dot / 2, sy + tSize / 2 - dot / 2, dot, dot);
+          }
+          // Highlight the tapped NPC/Prop/Enemy/Tile destination
+          const tx = originX + plan.targetX * tSize;
+          const ty = originY + plan.targetY * tSize;
+          ctx.strokeStyle =
+            plan.targetKind === 'enemy'
+              ? `rgba(255, 77, 109, ${0.65 + pulse * 0.35})`
+              : `rgba(163, 230, 53, ${0.65 + pulse * 0.35})`;
+          ctx.lineWidth = 2;
+          ctx.strokeRect(tx + 1, ty + 1, tSize - 2, tSize - 2);
+        }
+
+        // 3. Interactive Props
         for (const prop of zone.props) {
           const idx = tileIndex(prop.x, prop.y, zone.width);
           if (!zone.explored[idx]) continue;
@@ -262,14 +527,17 @@ export function HexMapCanvas({
             tSize * 0.94,
             prop.used ? 0.35 : 1,
           );
-          if (!prop.used && (prop.kind === 'chest' || prop.kind === 'war_cache' || prop.kind === 'lore_tablet' || prop.kind === 'sarcophagus')) {
-            ctx.strokeStyle = `rgba(163, 230, 53, ${0.35 + pulse * 0.45})`;
-            ctx.lineWidth = 1.4;
+          const isAdj = Math.abs(prop.x - zone.playerX) + Math.abs(prop.y - zone.playerY) === 1;
+          if (isAdj || (!prop.used && (prop.kind === 'chest' || prop.kind === 'war_cache' || prop.kind === 'lore_tablet' || prop.kind === 'sarcophagus'))) {
+            ctx.strokeStyle = isAdj
+              ? `rgba(163, 230, 53, ${0.7 + pulse * 0.3})`
+              : `rgba(163, 230, 53, ${0.35 + pulse * 0.4})`;
+            ctx.lineWidth = isAdj ? 2 : 1.4;
             ctx.strokeRect(sx + 1, sy + 1, tSize - 2, tSize - 2);
           }
         }
 
-        // 3. Render Living Wandering NPCs, Following Companions & Patrolling Monsters!
+        // 4. Living Wandering NPCs, Following Companions & Patrolling Monsters
         for (const actor of zone.actors) {
           if (!actor.alive) continue;
           const dist = Math.hypot(actor.x - zone.playerX, actor.y - zone.playerY);
@@ -279,13 +547,18 @@ export function HexMapCanvas({
 
           const sx = originX + actor.x * tSize;
           const sy = originY + actor.y * tSize;
+          const isAdj = Math.abs(actor.x - zone.playerX) + Math.abs(actor.y - zone.playerY) === 1;
 
           if (actor.kind === 'npc' && actor.race) {
             const sp = RACE_SPRITES[actor.race];
             blitPixelSprite(ctx, sp.grid, sp.palette, `zn_race_${actor.race}`, sx + tSize / 2, sy + tSize / 2, tSize * 0.95, 1);
-            // Cyan friendly indicator dot
             ctx.fillStyle = '#2dd4bf';
             ctx.fillRect(sx + tSize - 6, sy + 2, 4, 4);
+            if (isAdj) {
+              ctx.strokeStyle = `rgba(45, 212, 191, ${0.7 + pulse * 0.3})`;
+              ctx.lineWidth = 2;
+              ctx.strokeRect(sx + 1, sy + 1, tSize - 2, tSize - 2);
+            }
           } else if (actor.kind === 'companion' && actor.race) {
             const sp = RACE_SPRITES[actor.race];
             blitPixelSprite(ctx, sp.grid, sp.palette, `zc_race_${actor.race}`, sx + tSize / 2, sy + tSize / 2, tSize * 0.95, 1);
@@ -307,12 +580,12 @@ export function HexMapCanvas({
               1,
             );
             ctx.strokeStyle = `rgba(255, 77, 109, ${0.45 + pulse * 0.5})`;
-            ctx.lineWidth = actor.isBoss ? 2.2 : 1.4;
+            ctx.lineWidth = isAdj || actor.isBoss ? 2.2 : 1.4;
             ctx.strokeRect(sx + 1, sy + 1, tSize - 2, tSize - 2);
           }
         }
 
-        // 4. Render Player Hero Sprite with Qud Lime Reticle!
+        // 5. Player Hero Sprite with Qud Lime Reticle
         const px = originX + zone.playerX * tSize;
         const py = originY + zone.playerY * tSize;
         const heroSp = RACE_SPRITES[wState.hero.race];
@@ -332,7 +605,6 @@ export function HexMapCanvas({
         ctx.lineWidth = 2;
         ctx.strokeRect(px + 1, py + 1, tSize - 2, tSize - 2);
 
-        // Edge exit arrows outdoors so players immediately know they can walk out N/S/E/W!
         if (zone.depth === 0) {
           ctx.fillStyle = 'rgba(45, 212, 191, 0.45)';
           ctx.font = 'bold 11px "JetBrains Mono", monospace';
@@ -463,6 +735,15 @@ export function HexMapCanvas({
         }
       }
 
+      // Draw Overworld Auto-Walk Dots
+      for (const hStep of autoOverworldPathRef.current) {
+        const sp = hexToPixel(hStep.q, hStep.r, size);
+        const sx = Math.round(sp.x - camX + vw / 2);
+        const sy = Math.round(sp.y - camY + vh / 2);
+        ctx.fillStyle = 'rgba(163, 230, 53, 0.85)';
+        ctx.fillRect(sx - 3, sy - 3, 6, 6);
+      }
+
       // Hero Sprite on Overworld
       const hp = hexToPixel(heroHex.q, heroHex.r, size);
       const hx = Math.round(hp.x - camX + vw / 2 - size / 2);
@@ -481,7 +762,7 @@ export function HexMapCanvas({
 
     rafId = requestAnimationFrame(render);
     return () => cancelAnimationFrame(rafId);
-  }, []);
+  }, [computeLocalOrigin]);
 
   if (!world) return null;
 
@@ -489,23 +770,8 @@ export function HexMapCanvas({
   const zone = world.localZone;
   const hero = world.hero;
   const currentOverworldTile = getHexTile(world, hero.hex.q, hero.hex.r);
-
-  const getLocalOrigin = () => {
-    if (!containerRef.current || !zone) return { originX: 0, originY: 0, tSize: localZoomRef.current };
-    const rect = containerRef.current.getBoundingClientRect();
-    const tSize = localZoomRef.current;
-    const mapW = zone.width * tSize;
-    const mapH = zone.height * tSize;
-    let originX = Math.round((rect.width - mapW) / 2);
-    let originY = Math.round((rect.height - mapH) / 2);
-    if (mapW > rect.width - 12) {
-      originX = Math.round(Math.min(12, Math.max(rect.width - mapW - 12, rect.width / 2 - (zone.playerX + 0.5) * tSize)));
-    }
-    if (mapH > rect.height - 12) {
-      originY = Math.round(Math.min(12, Math.max(rect.height - mapH - 12, rect.height / 2 - (zone.playerY + 0.5) * tSize)));
-    }
-    return { originX, originY, tSize };
-  };
+  const nearbyInteractables = isLocal && zone ? getAdjacentInteractables(zone) : [];
+  const primaryNearby = nearbyInteractables[0] ?? null;
 
   const adjustZoom = (delta: number) => {
     if (isLocal) {
@@ -544,6 +810,8 @@ export function HexMapCanvas({
       startY: e.clientY,
       camX: overworldCamRef.current.x,
       camY: overworldCamRef.current.y,
+      panX: localPanRef.current.x,
+      panY: localPanRef.current.y,
     };
   };
 
@@ -567,13 +835,26 @@ export function HexMapCanvas({
       return;
     }
 
-    if (!isLocal && dragRef.current.active) {
+    // Free 1-finger panning in BOTH Local Zone AND Overworld!
+    if (dragRef.current.active) {
       const dx = e.clientX - dragRef.current.startX;
       const dy = e.clientY - dragRef.current.startY;
-      if (Math.hypot(dx, dy) > 8) {
+      if (Math.hypot(dx, dy) > 10) {
         dragRef.current.moved = true;
-        overworldCamRef.current.x = dragRef.current.camX - dx;
-        overworldCamRef.current.y = dragRef.current.camY - dy;
+        if (isLocal && zone && containerRef.current) {
+          const rect = containerRef.current.getBoundingClientRect();
+          const tSize = localZoomRef.current;
+          const maxPanX = Math.max(0, zone.width * tSize - rect.width + 64);
+          const maxPanY = Math.max(0, zone.height * tSize - rect.height + 64);
+          localPanRef.current = {
+            x: Math.max(-maxPanX, Math.min(maxPanX, dragRef.current.panX + dx)),
+            y: Math.max(-maxPanY, Math.min(maxPanY, dragRef.current.panY + dy)),
+          };
+          setIsLocalPanned(true);
+        } else {
+          overworldCamRef.current.x = dragRef.current.camX - dx;
+          overworldCamRef.current.y = dragRef.current.camY - dy;
+        }
       }
     }
 
@@ -583,7 +864,7 @@ export function HexMapCanvas({
     const sy = e.clientY - rect.top;
 
     if (isLocal && zone) {
-      const { originX, originY, tSize } = getLocalOrigin();
+      const { originX, originY, tSize } = computeLocalOrigin(rect.width, rect.height, zone);
       const tx = Math.floor((sx - originX) / tSize);
       const ty = Math.floor((sy - originY) / tSize);
       const actor = zone.actors.find((a) => a.alive && a.x === tx && a.y === ty);
@@ -617,38 +898,87 @@ export function HexMapCanvas({
     const sy = e.clientY - rect.top;
 
     if (isLocal && zone) {
-      const { originX, originY, tSize } = getLocalOrigin();
+      const { originX, originY, tSize } = computeLocalOrigin(rect.width, rect.height, zone);
       const tx = Math.floor((sx - originX) / tSize);
       const ty = Math.floor((sy - originY) / tSize);
-      const dx = tx - zone.playerX;
-      const dy = ty - zone.playerY;
-      if (dx === 0 && dy === 0) {
+
+      // Tapped outside the map frame -> cross edge if standing near border, otherwise cancel walk
+      if (tx < 0 || tx >= zone.width || ty < 0 || ty >= zone.height) {
+        if (zone.depth === 0) {
+          const dx = tx < 0 ? -1 : tx >= zone.width ? 1 : 0;
+          const dy = ty < 0 ? -1 : ty >= zone.height ? 1 : 0;
+          if (dx !== 0 || dy !== 0) {
+            manualStep(dx !== 0 ? dx : 0, dx === 0 ? dy : 0);
+          }
+        }
+        return;
+      }
+
+      // Tapped own hero tile -> interact with standing stairs or stop auto-walk
+      if (tx === zone.playerX && ty === zone.playerY) {
+        cancelAutoWalk();
         const tk = zone.tiles[tileIndex(zone.playerX, zone.playerY, zone.width)];
         if (tk === 'stairs_down') descendLocalStairs();
         else if (tk === 'stairs_up') ascendLocalStairs();
         return;
       }
-      // Step 1 tile orthogonally in the tapped direction!
-      if (Math.abs(dx) >= Math.abs(dy)) {
-        stepLocal(dx > 0 ? 1 : -1, 0);
-      } else {
-        stepLocal(0, dy > 0 ? 1 : -1);
+
+      // 4-Way BFS Pathfinding!
+      // Tapping an NPC/Prop/Enemy:
+      //  - If ALREADY standing right next to it -> interact immediately!
+      //  - If further away -> auto-walk smoothly right up next to it!
+      const plan = findLocalZonePath(zone, tx, ty);
+      if (!plan) {
+        // Fallback: if tapped beyond fog-of-war or unreachable wall, take 1 directional step toward tap
+        const dx = tx - zone.playerX;
+        const dy = ty - zone.playerY;
+        if (Math.abs(dx) >= Math.abs(dy)) manualStep(dx > 0 ? 1 : -1, 0);
+        else manualStep(0, dy > 0 ? 1 : -1);
+        return;
       }
+
+      if (plan.alreadyAdjacent) {
+        cancelAutoWalk();
+        if (plan.targetKind === 'npc' || plan.targetKind === 'prop' || plan.targetKind === 'enemy') {
+          stepLocal(plan.targetX - zone.playerX, plan.targetY - zone.playerY);
+        } else if (plan.targetKind === 'stairs') {
+          const tk = zone.tiles[tileIndex(zone.playerX, zone.playerY, zone.width)];
+          if (tk === 'stairs_down') descendLocalStairs();
+          else if (tk === 'stairs_up') ascendLocalStairs();
+        }
+        return;
+      }
+
+      if (plan.steps.length === 1 && plan.targetKind === 'tile') {
+        cancelAutoWalk();
+        stepLocal(plan.steps[0].x - zone.playerX, plan.steps[0].y - zone.playerY);
+        return;
+      }
+
+      // Start smooth step-by-step auto-walk right up next to the target!
+      autoLocalPathRef.current = plan;
+      setIsAutoWalking(true);
     } else {
       const wx = sx - rect.width / 2 + overworldCamRef.current.x;
       const wy = sy - rect.height / 2 + overworldCamRef.current.y;
       const clicked = pixelToHex(wx, wy, overworldCamRef.current.zoom);
       if (clicked.q === hero.hex.q && clicked.r === hero.hex.r) {
+        cancelAutoWalk();
         enterCurrentZone();
       } else if (hexDistance(hero.hex, clicked) === 1) {
+        cancelAutoWalk();
         moveToHex(clicked);
+      } else if (world.discovered[coordKey(clicked)] && hexDistance(hero.hex, clicked) <= 8) {
+        const line = hexLine(hero.hex, clicked).slice(1);
+        if (line.length > 0) {
+          autoOverworldPathRef.current = line;
+          setIsAutoWalking(true);
+        }
       }
     }
   };
 
   const inspectedOverworld = hoveredOverworld ?? currentOverworldTile;
-  const standingTile =
-    isLocal && zone ? zone.tiles[tileIndex(zone.playerX, zone.playerY, zone.width)] : null;
 
   return (
     <div
@@ -666,8 +996,8 @@ export function HexMapCanvas({
       <canvas ref={canvasRef} className="w-full h-full block pixelated" />
 
       {/* Mobile Compact Vital Mini-HUD Strip (< lg) */}
-      <div className="lg:hidden pointer-events-none absolute top-2 inset-x-2 flex justify-center">
-        <div className="qud-panel px-3 py-1 text-[11px] font-numeric flex items-center gap-2.5 shadow-lg border-teal-400/50">
+      <div className="lg:hidden pointer-events-none absolute top-1.5 inset-x-2 flex justify-center">
+        <div className="qud-panel px-2.5 py-1 text-[11px] font-numeric flex items-center gap-2 shadow-lg border-teal-400/50">
           <span className="text-lime-400 inline-flex items-center gap-0.5 font-bold">
             <Heart className="w-3 h-3" /> {hero.hp}/{hero.maxHp}
           </span>
@@ -686,17 +1016,17 @@ export function HexMapCanvas({
         </div>
       </div>
 
-      {/* Top-Left Zone / Overworld Readout */}
-      <div className="pointer-events-none absolute top-11 lg:top-3 left-2.5 lg:left-3 qud-panel px-3 py-1.5 lg:px-3.5 lg:py-2 text-[11px] lg:text-xs max-w-[230px] lg:max-w-sm">
+      {/* Top-Left Compact Zone / Overworld Readout */}
+      <div className="pointer-events-none absolute top-9 lg:top-3 left-2 lg:left-3 qud-panel px-2.5 py-1 lg:px-3.5 lg:py-2 text-[11px] lg:text-xs max-w-[54vw] lg:max-w-sm">
         {isLocal && zone ? (
           <>
             <div className="flex items-center gap-1.5 text-lime-300 font-numeric font-bold">
               <DoorOpen className="w-3.5 h-3.5 text-teal-400 shrink-0" />
               <span className="truncate">{zone.title}</span>
             </div>
-            <div className="text-[10px] text-teal-200/85 mt-0.5">{zone.subtitle}</div>
+            <div className="hidden sm:block text-[10px] text-teal-200/85 mt-0.5">{zone.subtitle}</div>
             {hoveredLocalLabel && (
-              <div className="text-[11px] font-bold text-[#f4a261] mt-1 border-t border-teal-500/30 pt-1">
+              <div className="text-[11px] font-bold text-[#f4a261] mt-0.5 border-t border-teal-500/30 pt-0.5 truncate">
                 ▸ {hoveredLocalLabel}
               </div>
             )}
@@ -710,11 +1040,11 @@ export function HexMapCanvas({
                 [{inspectedOverworld.q},{inspectedOverworld.r}]
               </span>
             </div>
-            <div className="text-[#e2f0ec] mt-0.5">
+            <div className="text-[#e2f0ec] mt-0.5 truncate">
               {BIOME_INFO[inspectedOverworld.biome].name} | T{inspectedOverworld.frontierTier}
               {inspectedOverworld.site && (
                 <span className="text-lime-300 font-bold ml-1">
-                  · {inspectedOverworld.site.name} ({SITE_TYPE_LABELS[inspectedOverworld.site.type].name})
+                  · {inspectedOverworld.site.name}
                 </span>
               )}
             </div>
@@ -722,24 +1052,27 @@ export function HexMapCanvas({
         )}
       </div>
 
-      {/* Top-Right Prominent World Map <-> Enter Building Toggle! */}
+      {/* Top-Right World Map <-> Enter Building Toggle */}
       <div
-        className="absolute top-11 lg:top-3 right-2.5 lg:right-3 flex flex-col gap-1.5 items-end"
+        className="absolute top-9 lg:top-3 right-2 lg:right-3 flex flex-col gap-1 items-end"
         onPointerDown={(e) => e.stopPropagation()}
       >
         <button
           type="button"
-          onClick={toggleViewMode}
-          className="qud-panel px-3 py-2 border-lime-400/70 text-lime-300 hover:bg-teal-950/80 text-xs font-numeric font-bold flex items-center gap-1.5 cursor-pointer shadow-lg"
+          onClick={() => {
+            cancelAutoWalk();
+            toggleViewMode();
+          }}
+          className="qud-panel px-2.5 py-1.5 lg:px-3 lg:py-2 border-lime-400/70 text-lime-300 hover:bg-teal-950/80 text-[11px] lg:text-xs font-numeric font-bold flex items-center gap-1.5 cursor-pointer shadow-lg"
         >
           {isLocal ? (
             <>
-              <Globe className="w-4 h-4 text-teal-300" />
+              <Globe className="w-3.5 h-3.5 lg:w-4 lg:h-4 text-teal-300" />
               <span>[M] 大世界地圖</span>
             </>
           ) : (
             <>
-              <DoorOpen className="w-4 h-4 text-lime-400" />
+              <DoorOpen className="w-3.5 h-3.5 lg:w-4 lg:h-4 text-lime-400" />
               <span>[Enter] 踏入此區內部</span>
             </>
           )}
@@ -749,111 +1082,198 @@ export function HexMapCanvas({
           <button
             type="button"
             onClick={onOpenAdventureTab}
-            className="lg:hidden qud-panel px-2.5 py-1.5 border-[#f4a261]/70 text-[#f4a261] text-[11px] font-numeric font-bold cursor-pointer"
+            className="lg:hidden qud-panel px-2.5 py-1 border-[#f4a261]/70 text-[#f4a261] text-[10px] font-numeric font-bold cursor-pointer"
           >
-            開啟聚落選單 →
+            聚落選單 →
           </button>
         )}
       </div>
 
-      {/* Contextual Stairs Action Button when standing on > or < */}
-      {isLocal && (standingTile === 'stairs_down' || standingTile === 'stairs_up') && (
+      {/* CONTEXTUAL NEARBY INTERACT BAR (Appears whenever standing next to NPC, Forge, Chest, Stairs, or Enemy!) */}
+      {isLocal && nearbyInteractables.length > 0 && (
         <div
-          className="absolute bottom-14 lg:bottom-14 inset-x-3 flex justify-center pointer-events-none"
+          className={`absolute left-2.5 ${showDpad ? 'right-40 lg:right-3' : 'right-2.5'} bottom-14 lg:bottom-14 flex flex-wrap gap-1.5 items-center pointer-events-none`}
           onPointerDown={(e) => e.stopPropagation()}
         >
-          <button
-            type="button"
-            onClick={() =>
-              standingTile === 'stairs_down' ? descendLocalStairs() : ascendLocalStairs()
-            }
-            className="pointer-events-auto px-5 py-2.5 bg-teal-400 text-[#051115] border-2 border-lime-300 font-numeric font-black text-sm shadow-xl flex items-center gap-2 cursor-pointer"
-          >
-            <ArrowDownUp className="w-4 h-4" />
-            {standingTile === 'stairs_down'
-              ? `踏下階梯 [>] 深入地下第 ${(zone?.depth ?? 0) + 1} 層（耗 1 火把）`
-              : zone && zone.depth <= 1
-                ? '沿階梯 [<] 重返地面'
-                : `沿階梯 [<] 返回地下第 ${(zone?.depth ?? 2) - 1} 層`}
-          </button>
+          {nearbyInteractables.map((item) => {
+            const isEnemy = item.kind === 'enemy';
+            const isStairs = item.kind === 'stairs_down' || item.kind === 'stairs_up';
+            const isNpc = item.kind === 'npc';
+            const btnStyle = isEnemy
+              ? 'bg-[#2a0b14]/95 border-[#ff4d6d] text-[#ffd6de]'
+              : isStairs
+                ? 'bg-teal-400 text-[#051115] border-lime-300 font-black'
+                : isNpc
+                  ? 'bg-[#08222a]/95 border-teal-400 text-teal-100'
+                  : 'bg-[#102818]/95 border-lime-400 text-lime-200';
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => triggerInteractable(item)}
+                className={`pointer-events-auto px-3 py-2 border-2 text-xs font-numeric font-bold shadow-xl flex items-center gap-1.5 cursor-pointer active:scale-95 transition-transform ${btnStyle}`}
+              >
+                {isEnemy ? (
+                  <Swords className="w-3.5 h-3.5 text-[#ff4d6d] shrink-0" />
+                ) : isStairs ? (
+                  <ArrowDownUp className="w-3.5 h-3.5 shrink-0" />
+                ) : isNpc ? (
+                  <MessageSquare className="w-3.5 h-3.5 text-teal-300 shrink-0" />
+                ) : (
+                  <Package className="w-3.5 h-3.5 text-lime-400 shrink-0" />
+                )}
+                <span className="truncate max-w-[170px]">
+                  【{item.actionText}】{item.label}
+                </span>
+              </button>
+            );
+          })}
         </div>
       )}
 
-      {/* Classic 4-Way Caves of Qud D-Pad (Always ready on Mobile bottom-right; clean & thumb-sized!) */}
-      <div
-        className="lg:hidden absolute bottom-2.5 right-2.5 qud-panel p-1.5 grid grid-cols-3 gap-1 shadow-xl"
-        onPointerDown={(e) => e.stopPropagation()}
-      >
-        <div />
-        <button
-          type="button"
-          aria-label="向上移動"
-          onClick={() => stepLocal(0, -1)}
-          className="w-11 h-10 bg-[#040d11] border border-teal-400/55 text-lime-300 flex items-center justify-center active:bg-teal-400/35"
+      {/* Upgraded Mobile Press-and-Hold 4-Way D-Pad + Smart Interact Center (Toggleable!) */}
+      {showDpad && (
+        <div
+          className="lg:hidden absolute bottom-2 right-2 bg-[#061317]/88 border border-teal-400/55 p-1.5 grid grid-cols-3 gap-1 shadow-xl backdrop-blur-[2px]"
+          onPointerDown={(e) => e.stopPropagation()}
         >
-          <ArrowUp className="w-5 h-5" />
-        </button>
-        <div />
-        <button
-          type="button"
-          aria-label="向左移動"
-          onClick={() => stepLocal(-1, 0)}
-          className="w-11 h-10 bg-[#040d11] border border-teal-400/55 text-lime-300 flex items-center justify-center active:bg-teal-400/35"
-        >
-          <ArrowLeft className="w-5 h-5" />
-        </button>
-        <button
-          type="button"
-          aria-label="互動階梯或切換視野"
-          onClick={() => {
-            if (!isLocal) enterCurrentZone();
-            else if (standingTile === 'stairs_down') descendLocalStairs();
-            else if (standingTile === 'stairs_up') ascendLocalStairs();
-            else onOpenAdventureTab?.();
-          }}
-          className="w-11 h-10 bg-teal-400/20 border border-lime-400/70 text-[10px] font-numeric font-bold text-lime-200 flex items-center justify-center active:bg-lime-400/40"
-        >
-          {isLocal ? (standingTile === 'stairs_down' ? '下樓' : standingTile === 'stairs_up' ? '上樓' : '互動') : '進入'}
-        </button>
-        <button
-          type="button"
-          aria-label="向右移動"
-          onClick={() => stepLocal(1, 0)}
-          className="w-11 h-10 bg-[#040d11] border border-teal-400/55 text-lime-300 flex items-center justify-center active:bg-teal-400/35"
-        >
-          <ArrowRight className="w-5 h-5" />
-        </button>
-        <div />
-        <button
-          type="button"
-          aria-label="向下移動"
-          onClick={() => stepLocal(0, 1)}
-          className="w-11 h-10 bg-[#040d11] border border-teal-400/55 text-lime-300 flex items-center justify-center active:bg-teal-400/35"
-        >
-          <ArrowDown className="w-5 h-5" />
-        </button>
-        <div />
-      </div>
+          <div />
+          <button
+            type="button"
+            aria-label="向上移動"
+            onPointerDown={(e) => {
+              e.preventDefault();
+              startDpadHold(0, -1);
+            }}
+            onPointerUp={stopDpadHold}
+            onPointerCancel={stopDpadHold}
+            onPointerLeave={stopDpadHold}
+            onClick={() => {
+              if (pointerSteppedRef.current) {
+                pointerSteppedRef.current = false;
+                return;
+              }
+              manualStep(0, -1);
+            }}
+            className="w-11 h-11 bg-[#040d11]/95 border border-teal-400/55 text-lime-300 flex items-center justify-center active:bg-teal-400/40"
+          >
+            <ArrowUp className="w-5 h-5" />
+          </button>
+          <div />
+          <button
+            type="button"
+            aria-label="向左移動"
+            onPointerDown={(e) => {
+              e.preventDefault();
+              startDpadHold(-1, 0);
+            }}
+            onPointerUp={stopDpadHold}
+            onPointerCancel={stopDpadHold}
+            onPointerLeave={stopDpadHold}
+            onClick={() => {
+              if (pointerSteppedRef.current) {
+                pointerSteppedRef.current = false;
+                return;
+              }
+              manualStep(-1, 0);
+            }}
+            className="w-11 h-11 bg-[#040d11]/95 border border-teal-400/55 text-lime-300 flex items-center justify-center active:bg-teal-400/40"
+          >
+            <ArrowLeft className="w-5 h-5" />
+          </button>
+          <button
+            type="button"
+            aria-label="互動階梯或切換視野"
+            onClick={() => {
+              cancelAutoWalk();
+              if (!isLocal) {
+                enterCurrentZone();
+              } else if (primaryNearby) {
+                triggerInteractable(primaryNearby);
+              } else {
+                onOpenAdventureTab?.();
+              }
+            }}
+            className={`w-11 h-11 border text-[11px] font-numeric font-black flex items-center justify-center active:bg-lime-400/40 ${
+              primaryNearby
+                ? primaryNearby.kind === 'enemy'
+                  ? 'bg-[#ff4d6d]/25 border-[#ff4d6d] text-[#ffd6de]'
+                  : 'bg-lime-400/25 border-lime-300 text-lime-200 animate-pulse'
+                : 'bg-teal-400/15 border-teal-400/60 text-teal-200'
+            }`}
+          >
+            {!isLocal ? '進入' : primaryNearby ? primaryNearby.actionText.slice(0, 2) : '互動'}
+          </button>
+          <button
+            type="button"
+            aria-label="向右移動"
+            onPointerDown={(e) => {
+              e.preventDefault();
+              startDpadHold(1, 0);
+            }}
+            onPointerUp={stopDpadHold}
+            onPointerCancel={stopDpadHold}
+            onPointerLeave={stopDpadHold}
+            onClick={() => {
+              if (pointerSteppedRef.current) {
+                pointerSteppedRef.current = false;
+                return;
+              }
+              manualStep(1, 0);
+            }}
+            className="w-11 h-11 bg-[#040d11]/95 border border-teal-400/55 text-lime-300 flex items-center justify-center active:bg-teal-400/40"
+          >
+            <ArrowRight className="w-5 h-5" />
+          </button>
+          <div />
+          <button
+            type="button"
+            aria-label="向下移動"
+            onPointerDown={(e) => {
+              e.preventDefault();
+              startDpadHold(0, 1);
+            }}
+            onPointerUp={stopDpadHold}
+            onPointerCancel={stopDpadHold}
+            onPointerLeave={stopDpadHold}
+            onClick={() => {
+              if (pointerSteppedRef.current) {
+                pointerSteppedRef.current = false;
+                return;
+              }
+              manualStep(0, 1);
+            }}
+            className="w-11 h-11 bg-[#040d11]/95 border border-teal-400/55 text-lime-300 flex items-center justify-center active:bg-teal-400/40"
+          >
+            <ArrowDown className="w-5 h-5" />
+          </button>
+          <div />
+        </div>
+      )}
 
       {/* Bottom-Left Controls & Compact Legend */}
       <div
-        className="absolute bottom-2.5 left-2.5 flex flex-col gap-1.5"
+        className="absolute bottom-2 left-2 flex flex-col gap-1.5"
         onPointerDown={(e) => e.stopPropagation()}
       >
         <div className="hidden lg:flex qud-panel px-3 py-1.5 text-[11px] font-numeric text-teal-100/85 flex-wrap items-center gap-x-3 gap-y-1">
-          <span>WASD / ↑↓←→ 四向移動</span>
+          <span>點目標自動走到旁邊・WASD / ↑↓←→ 四向移動</span>
           <span className="text-teal-600">|</span>
-          <span className="text-lime-300">撞擊 NPC 交談・撞擊敵人進戰鬥畫面</span>
+          <span className="text-lime-300">靠近 NPC／設施／敵人按 [Enter] 或點擊互動列</span>
           <span className="text-teal-600">|</span>
           <span className="text-[#f4a261]">[M] 切換大世界 / 建築內部</span>
         </div>
 
         <div className="flex items-center gap-1.5">
-          {!isLocal && (
+          {(!isLocal || isLocalPanned) && (
             <button
               type="button"
-              onClick={() => focusCameraOn(world.hero.hex)}
+              onClick={() => {
+                if (isLocal) recenterLocalCamera();
+                else focusCameraOn(world.hero.hex);
+              }}
               className="qud-panel px-2.5 py-2 lg:py-1.5 text-xs text-lime-300 hover:border-lime-400 flex items-center gap-1 cursor-pointer"
+              title="回到主角位置"
             >
               <LocateFixed className="w-3.5 h-3.5" />
               <span className="hidden sm:inline">定位</span>
@@ -874,6 +1294,17 @@ export function HexMapCanvas({
             title="縮小"
           >
             <ZoomOut className="w-4 h-4" />
+          </button>
+          <button
+            type="button"
+            onClick={() => setShowDpad((v) => !v)}
+            className={`lg:hidden qud-panel px-2 py-2 text-[11px] font-numeric flex items-center gap-1 cursor-pointer ${
+              showDpad ? 'border-lime-400/70 text-lime-300' : 'text-teal-300'
+            }`}
+            title="顯示／隱藏方向鍵（可純點地圖自動尋路）"
+          >
+            <Gamepad2 className="w-3.5 h-3.5" />
+            <span>{showDpad ? '藏鍵' : '方向鍵'}</span>
           </button>
           <span className="hidden sm:inline qud-panel px-2 py-1 text-[11px] font-numeric text-teal-400">
             {zoomUi}px
