@@ -1,15 +1,14 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
-  <defs>
-    <radialGradient id="g" cx="50%" cy="35%" r="68%">
-      <stop offset="0%" stop-color="#3a2915" />
-      <stop offset="100%" stop-color="#0b0a0e" />
-    </radialGradient>
-  </defs>
-  <rect width="512" height="512" rx="96" fill="#0b0a0e" />
-  <polygon points="256,36 446,146 446,366 256,476 66,366 66,146" fill="url(#g)" stroke="#e5b357" stroke-width="14" />
-  <polygon points="256,66 420,161 420,351 256,446 92,351 92,161" fill="none" stroke="rgba(245,210,140,0.35)" stroke-width="4" />
-  <path d="M256 122 L286 244 L256 382 L226 244 Z" fill="#f3c86f" stroke="#18131d" stroke-width="6" />
-  <path d="M174 264 L338 264" stroke="#f3c86f" stroke-width="14" stroke-linecap="round" />
-  <circle cx="256" cy="264" r="22" fill="#0b0a0e" stroke="#f3c86f" stroke-width="8" />
-  <circle cx="256" cy="264" r="8" fill="#ef4444" />
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" shape-rendering="crispEdges">
+  <rect width="16" height="16" fill="#061317"/>
+  <rect x="1" y="1" width="14" height="1" fill="#2dd4bf"/>
+  <rect x="1" y="14" width="14" height="1" fill="#2dd4bf"/>
+  <rect x="1" y="1" width="1" height="14" fill="#2dd4bf"/>
+  <rect x="14" y="1" width="1" height="14" fill="#2dd4bf"/>
+  <rect x="7" y="2" width="2" height="2" fill="#e879f9"/>
+  <rect x="6" y="4" width="4" height="1" fill="#a3e635"/>
+  <rect x="4" y="5" width="8" height="2" fill="#2dd4bf"/>
+  <rect x="5" y="7" width="2" height="2" fill="#e87a5d"/>
+  <rect x="9" y="7" width="2" height="2" fill="#e87a5d"/>
+  <rect x="7" y="7" width="2" height="5" fill="#e2f0ec"/>
+  <rect x="4" y="11" width="8" height="2" fill="#e87a5d"/>
 </svg>

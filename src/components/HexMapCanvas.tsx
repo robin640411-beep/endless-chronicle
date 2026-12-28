@@ -13,6 +13,13 @@ import {
   ZoomOut,
 } from 'lucide-react';
 import {
+  BIOME_SPRITES,
+  RACE_SPRITES,
+  SITE_SPRITES,
+  WAR_SABERS_SPRITE,
+  blitPixelSprite,
+} from '../art/pixelSprites';
+import {
   HEX_DIRECTIONS,
   coordKey,
   hexDistance,
@@ -20,7 +27,7 @@ import {
   pixelToHex,
 } from '../engine/hexMath';
 import { BIOME_INFO, SITE_TYPE_LABELS } from '../engine/regions';
-import type { HexCoord, ResolvedHexTile, SiteType } from '../engine/types';
+import type { HexCoord, ResolvedHexTile } from '../engine/types';
 import { getHexTile } from '../engine/worldGen';
 import { useGameStore } from '../store/gameStore';
 
@@ -41,208 +48,6 @@ function drawHexPolygon(
   ctx.closePath();
 }
 
-function drawBiomeMotif(
-  ctx: CanvasRenderingContext2D,
-  pattern: string,
-  cx: number,
-  cy: number,
-  size: number,
-  accent: string,
-) {
-  ctx.save();
-  ctx.strokeStyle = accent;
-  ctx.fillStyle = accent;
-  ctx.lineWidth = Math.max(1, size * 0.035);
-  ctx.globalAlpha = 0.55;
-
-  if (pattern === 'forest') {
-    for (const [ox, oy] of [[-0.25, 0.1], [0.22, -0.05], [0, 0.25]]) {
-      const tx = cx + ox * size;
-      const ty = cy + oy * size;
-      ctx.beginPath();
-      ctx.moveTo(tx, ty - size * 0.2);
-      ctx.lineTo(tx - size * 0.12, ty + size * 0.06);
-      ctx.lineTo(tx + size * 0.12, ty + size * 0.06);
-      ctx.closePath();
-      ctx.stroke();
-    }
-  } else if (pattern === 'crags') {
-    ctx.beginPath();
-    ctx.moveTo(cx - size * 0.36, cy + size * 0.2);
-    ctx.lineTo(cx - size * 0.1, cy - size * 0.22);
-    ctx.lineTo(cx + size * 0.08, cy + size * 0.08);
-    ctx.lineTo(cx + size * 0.24, cy - size * 0.14);
-    ctx.lineTo(cx + size * 0.38, cy + size * 0.2);
-    ctx.stroke();
-  } else if (pattern === 'marsh') {
-    for (const oy of [-0.12, 0.14]) {
-      ctx.beginPath();
-      ctx.moveTo(cx - size * 0.3, cy + oy * size);
-      ctx.quadraticCurveTo(cx, cy + (oy - 0.1) * size, cx + size * 0.3, cy + oy * size);
-      ctx.stroke();
-    }
-  } else if (pattern === 'ash') {
-    ctx.beginPath();
-    ctx.moveTo(cx - size * 0.25, cy - size * 0.15);
-    ctx.lineTo(cx, cy + size * 0.04);
-    ctx.lineTo(cx + size * 0.26, cy - size * 0.1);
-    ctx.moveTo(cx, cy + size * 0.04);
-    ctx.lineTo(cx - size * 0.12, cy + size * 0.26);
-    ctx.stroke();
-  } else if (pattern === 'crystal') {
-    ctx.beginPath();
-    ctx.moveTo(cx, cy - size * 0.28);
-    ctx.lineTo(cx + size * 0.14, cy);
-    ctx.lineTo(cx, cy + size * 0.24);
-    ctx.lineTo(cx - size * 0.14, cy);
-    ctx.closePath();
-    ctx.stroke();
-  } else if (pattern === 'ruins') {
-    ctx.strokeRect(cx - size * 0.24, cy - size * 0.16, size * 0.48, size * 0.32);
-    ctx.beginPath();
-    ctx.moveTo(cx - size * 0.24, cy - size * 0.16);
-    ctx.lineTo(cx + size * 0.24, cy + size * 0.16);
-    ctx.stroke();
-  } else if (pattern === 'stars') {
-    for (const [ox, oy] of [[-0.24, -0.15], [0.22, -0.18], [0.08, 0.22], [-0.15, 0.2]]) {
-      ctx.beginPath();
-      ctx.arc(cx + ox * size, cy + oy * size, Math.max(1.2, size * 0.04), 0, Math.PI * 2);
-      ctx.fill();
-    }
-  }
-  ctx.restore();
-}
-
-function drawSiteIcon(
-  ctx: CanvasRenderingContext2D,
-  type: SiteType,
-  cx: number,
-  cy: number,
-  size: number,
-  pulse: number,
-) {
-  ctx.save();
-  const r = size * 0.36;
-
-  if (type === 'citadel' || type === 'town' || type === 'village' || type === 'outpost') {
-    ctx.fillStyle = type === 'citadel' ? '#f5c76e' : type === 'town' ? '#e5b96b' : '#cbb286';
-    ctx.strokeStyle = '#18131d';
-    ctx.lineWidth = 1.6;
-    if (type === 'citadel') {
-      ctx.beginPath();
-      ctx.moveTo(cx - r, cy + r * 0.7);
-      ctx.lineTo(cx - r, cy - r * 0.6);
-      ctx.lineTo(cx - r * 0.45, cy - r * 0.6);
-      ctx.lineTo(cx - r * 0.45, cy - r * 0.2);
-      ctx.lineTo(cx - r * 0.15, cy - r * 0.2);
-      ctx.lineTo(cx - r * 0.15, cy - r * 0.9);
-      ctx.lineTo(cx + r * 0.15, cy - r * 0.9);
-      ctx.lineTo(cx + r * 0.15, cy - r * 0.2);
-      ctx.lineTo(cx + r * 0.45, cy - r * 0.2);
-      ctx.lineTo(cx + r * 0.45, cy - r * 0.6);
-      ctx.lineTo(cx + r, cy - r * 0.6);
-      ctx.lineTo(cx + r, cy + r * 0.7);
-      ctx.closePath();
-      ctx.fill();
-      ctx.stroke();
-    } else if (type === 'town') {
-      ctx.beginPath();
-      ctx.moveTo(cx - r * 0.85, cy + r * 0.65);
-      ctx.lineTo(cx - r * 0.85, cy - r * 0.15);
-      ctx.lineTo(cx - r * 0.25, cy - r * 0.75);
-      ctx.lineTo(cx + r * 0.25, cy - r * 0.15);
-      ctx.lineTo(cx + r * 0.85, cy - r * 0.5);
-      ctx.lineTo(cx + r * 0.85, cy + r * 0.65);
-      ctx.closePath();
-      ctx.fill();
-      ctx.stroke();
-    } else if (type === 'village') {
-      ctx.beginPath();
-      ctx.moveTo(cx - r * 0.65, cy + r * 0.55);
-      ctx.lineTo(cx - r * 0.65, cy - r * 0.1);
-      ctx.lineTo(cx, cy - r * 0.7);
-      ctx.lineTo(cx + r * 0.65, cy - r * 0.1);
-      ctx.lineTo(cx + r * 0.65, cy + r * 0.55);
-      ctx.closePath();
-      ctx.fill();
-      ctx.stroke();
-    } else {
-      ctx.beginPath();
-      ctx.moveTo(cx - r * 0.35, cy + r * 0.7);
-      ctx.lineTo(cx - r * 0.35, cy - r * 0.75);
-      ctx.lineTo(cx + r * 0.65, cy - r * 0.4);
-      ctx.lineTo(cx - r * 0.35, cy - r * 0.05);
-      ctx.fill();
-      ctx.stroke();
-    }
-  } else if (type === 'titan_lair' || type === 'corrupted_citadel') {
-    const col = type === 'titan_lair' ? '#ef4444' : '#c084fc';
-    ctx.strokeStyle = col;
-    ctx.lineWidth = 2.2;
-    ctx.beginPath();
-    ctx.arc(cx, cy, r * (0.85 + pulse * 0.25), 0, Math.PI * 2);
-    ctx.stroke();
-    ctx.fillStyle = col;
-    ctx.beginPath();
-    ctx.moveTo(cx, cy - r * 0.75);
-    ctx.lineTo(cx + r * 0.65, cy + r * 0.55);
-    ctx.lineTo(cx - r * 0.65, cy + r * 0.55);
-    ctx.closePath();
-    ctx.fill();
-  } else if (type === 'ancestor_tomb' || type === 'hero_monument') {
-    const col = type === 'ancestor_tomb' ? '#c084fc' : '#facc15';
-    ctx.strokeStyle = col;
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.arc(cx, cy, r * (0.9 + pulse * 0.2), 0, Math.PI * 2);
-    ctx.stroke();
-    ctx.fillStyle = col;
-    ctx.fillRect(cx - r * 0.32, cy - r * 0.68, r * 0.64, r * 1.25);
-  } else if (type === 'shrine') {
-    ctx.fillStyle = '#7dd3fc';
-    ctx.strokeStyle = '#0f172a';
-    ctx.lineWidth = 1.4;
-    ctx.beginPath();
-    ctx.moveTo(cx, cy - r * 0.9);
-    ctx.lineTo(cx + r * 0.55, cy);
-    ctx.lineTo(cx, cy + r * 0.9);
-    ctx.lineTo(cx - r * 0.55, cy);
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
-  } else if (type === 'battlefield') {
-    ctx.strokeStyle = '#f87171';
-    ctx.lineWidth = 2.2;
-    ctx.beginPath();
-    ctx.moveTo(cx - r * 0.6, cy - r * 0.6);
-    ctx.lineTo(cx + r * 0.6, cy + r * 0.6);
-    ctx.moveTo(cx + r * 0.6, cy - r * 0.6);
-    ctx.lineTo(cx - r * 0.6, cy + r * 0.6);
-    ctx.stroke();
-  } else {
-    const archColor =
-      type === 'rift_cavern'
-        ? '#c084fc'
-        : type === 'arcane_spire'
-          ? '#60a5fa'
-          : type === 'abandoned_mine'
-            ? '#fbbf24'
-            : '#fb923c';
-    ctx.fillStyle = '#0c0a12';
-    ctx.strokeStyle = archColor;
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.arc(cx, cy, r * 0.58, Math.PI, 0);
-    ctx.lineTo(cx + r * 0.58, cy + r * 0.65);
-    ctx.lineTo(cx - r * 0.58, cy + r * 0.65);
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
-  }
-
-  ctx.restore();
-}
-
 export function HexMapCanvas({
   onOpenAdventureTab,
 }: {
@@ -257,12 +62,12 @@ export function HexMapCanvas({
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
-  const cameraRef = useRef({ x: 0, y: 0, zoom: 40 });
+  const cameraRef = useRef({ x: 0, y: 0, zoom: 44 });
   const pointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
   const pinchRef = useRef<{ active: boolean; startDist: number; startZoom: number }>({
     active: false,
     startDist: 0,
-    startZoom: 40,
+    startZoom: 44,
   });
   const dragRef = useRef<{
     active: boolean;
@@ -281,7 +86,7 @@ export function HexMapCanvas({
   });
 
   const [hoveredTile, setHoveredTile] = useState<ResolvedHexTile | null>(null);
-  const [zoomUi, setZoomUi] = useState(40);
+  const [zoomUi, setZoomUi] = useState(44);
   const [showThumbPad, setShowThumbPad] = useState(false);
   const hoverCoordRef = useRef<HexCoord | null>(null);
 
@@ -292,7 +97,6 @@ export function HexMapCanvas({
     cameraRef.current.y = p.y;
   }, [cameraTarget, cameraRequestNonce]);
 
-  // Keyboard navigation
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) {
@@ -324,7 +128,7 @@ export function HexMapCanvas({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [focusCameraOn, moveToHex]);
 
-  // Main Canvas 2D render loop
+  // Caves of Qud Crisp Pixel Hex Atlas Render Loop
   useEffect(() => {
     let rafId = 0;
 
@@ -354,18 +158,20 @@ export function HexMapCanvas({
       const vw = rect.width;
       const vh = rect.height;
 
-      ctx.fillStyle = '#0c0b10';
+      // Abyssal Salt-Teal Void backdrop
+      ctx.fillStyle = '#050f13';
       ctx.fillRect(0, 0, vw, vh);
 
-      ctx.strokeStyle = 'rgba(202, 160, 86, 0.05)';
+      // Subtle verdigris radar hairlines
+      ctx.strokeStyle = 'rgba(45, 212, 191, 0.055)';
       ctx.lineWidth = 1;
-      for (let gx = (-(cameraRef.current.x % 120) + 120) % 120; gx < vw; gx += 120) {
+      for (let gx = (-(cameraRef.current.x % 96) + 96) % 96; gx < vw; gx += 96) {
         ctx.beginPath();
         ctx.moveTo(gx, 0);
         ctx.lineTo(gx, vh);
         ctx.stroke();
       }
-      for (let gy = (-(cameraRef.current.y % 120) + 120) % 120; gy < vh; gy += 120) {
+      for (let gy = (-(cameraRef.current.y % 96) + 96) % 96; gy < vh; gy += 96) {
         ctx.beginPath();
         ctx.moveTo(0, gy);
         ctx.lineTo(vw, gy);
@@ -375,7 +181,7 @@ export function HexMapCanvas({
       const size = cameraRef.current.zoom;
       const camX = cameraRef.current.x;
       const camY = cameraRef.current.y;
-      const pulse = 0.5 + 0.5 * Math.sin(now * 0.004);
+      const pulse = 0.5 + 0.5 * Math.sin(now * 0.0045);
 
       const centerHex = pixelToHex(camX, camY, size);
       const radiusQ = Math.ceil(vw / (size * 1.5)) + 3;
@@ -404,22 +210,23 @@ export function HexMapCanvas({
           drawHexPolygon(ctx, sx, sy, size - 1);
 
           if (!discovered) {
-            ctx.fillStyle = markedLabel ? '#1b1624' : '#111017';
+            // Unexplored Salt-Mist Void with crisp Qud glyphs for NPC rumor pins!
+            ctx.fillStyle = markedLabel ? '#0c232a' : '#07151a';
             ctx.fill();
-            ctx.strokeStyle = markedLabel ? 'rgba(245, 199, 110, 0.35)' : 'rgba(180, 145, 88, 0.07)';
+            ctx.strokeStyle = markedLabel ? 'rgba(163, 230, 53, 0.45)' : 'rgba(45, 212, 191, 0.08)';
             ctx.lineWidth = markedLabel ? 1.5 : 1;
             ctx.stroke();
 
             if (markedLabel) {
-              ctx.fillStyle = '#fbbf24';
-              ctx.beginPath();
-              ctx.arc(sx, sy, Math.max(3, size * 0.13), 0, Math.PI * 2);
-              ctx.fill();
-              ctx.strokeStyle = `rgba(251, 191, 36, ${0.4 + pulse * 0.45})`;
+              // Pulsing Lime-Cyan Rumor Beacon in Fog of War!
+              ctx.strokeStyle = `rgba(163, 230, 53, ${0.45 + pulse * 0.5})`;
               ctx.lineWidth = 1.6;
-              ctx.beginPath();
-              ctx.arc(sx, sy, size * (0.28 + pulse * 0.12), 0, Math.PI * 2);
-              ctx.stroke();
+              ctx.strokeRect(sx - size * 0.22, sy - size * 0.22, size * 0.44, size * 0.44);
+              ctx.fillStyle = '#a3e635';
+              ctx.fillRect(sx - 2.5, sy - 2.5, 5, 5);
+            } else if ((Math.abs(q * 31 + r * 17) % 9) === 0 && size >= 32) {
+              ctx.fillStyle = 'rgba(45, 212, 191, 0.12)';
+              ctx.fillRect(sx - 1, sy - 1, 2, 2);
             }
             continue;
           }
@@ -430,107 +237,199 @@ export function HexMapCanvas({
           ctx.fillStyle = bInfo.fillHex;
           ctx.fill();
 
+          // Faction territorial neon-chroma edge
           if (tile.controllingFactionId && factionColors.has(tile.controllingFactionId)) {
             const fc = factionColors.get(tile.controllingFactionId)!;
-            ctx.strokeStyle = `${fc}88`;
-            ctx.lineWidth = 2;
+            ctx.strokeStyle = `${fc}99`;
+            ctx.lineWidth = 1.8;
             ctx.stroke();
           } else {
-            ctx.strokeStyle = 'rgba(202, 160, 86, 0.22)';
+            ctx.strokeStyle = 'rgba(45, 212, 191, 0.22)';
             ctx.lineWidth = 1;
             ctx.stroke();
           }
 
-          drawBiomeMotif(ctx, bInfo.pattern, sx, sy, size, bInfo.accentHex);
+          // Blit crisp 16x16 Biome Pixel Tile!
+          const bSprite = BIOME_SPRITES[tile.biome];
+          blitPixelSprite(
+            ctx,
+            bSprite.grid,
+            bSprite.palette,
+            `bio_${tile.biome}`,
+            sx,
+            sy,
+            size * 1.15,
+            tile.site ? 0.35 : 0.78,
+          );
 
+          // Ancient Terracotta-Teal Salt Road marker
           if (tile.isRoad) {
             ctx.save();
-            ctx.fillStyle = 'rgba(235, 198, 128, 0.55)';
-            ctx.beginPath();
-            ctx.arc(sx, sy + size * 0.42, Math.max(2, size * 0.07), 0, Math.PI * 2);
-            ctx.fill();
+            ctx.fillStyle = '#f4a261';
+            ctx.fillRect(Math.round(sx - 3), Math.round(sy + size * 0.44), 6, 3);
+            ctx.fillStyle = '#2dd4bf';
+            ctx.fillRect(Math.round(sx - 1), Math.round(sy + size * 0.44), 2, 3);
             ctx.restore();
           }
 
+          // Blit crisp 16x16 Multi-Color Site Pixel Sprite!
           if (tile.site) {
-            drawSiteIcon(ctx, tile.site.type, sx, sy, size, pulse);
+            const sSprite = SITE_SPRITES[tile.site.type];
+            const spritePx = Math.max(20, Math.round(size * 0.96));
+
+            // Glowing aura beneath Mythic / Legacy sites
+            if (
+              tile.site.type === 'titan_lair' ||
+              tile.site.type === 'corrupted_citadel' ||
+              tile.site.type === 'ancestor_tomb' ||
+              tile.site.type === 'rift_cavern'
+            ) {
+              ctx.save();
+              const auraCol =
+                tile.site.type === 'titan_lair'
+                  ? `rgba(255, 77, 109, ${0.3 + pulse * 0.55})`
+                  : `rgba(232, 121, 249, ${0.3 + pulse * 0.55})`;
+              ctx.strokeStyle = auraCol;
+              ctx.lineWidth = 2;
+              ctx.strokeRect(
+                Math.round(sx - spritePx * 0.52),
+                Math.round(sy - spritePx * 0.52),
+                Math.round(spritePx * 1.04),
+                Math.round(spritePx * 1.04),
+              );
+              ctx.restore();
+            }
+
+            blitPixelSprite(
+              ctx,
+              sSprite.grid,
+              sSprite.palette,
+              `site_${tile.site.type}`,
+              sx,
+              sy - size * 0.06,
+              spritePx,
+              1,
+            );
+
+            // Sharp Qud label plate
             if (size >= 30) {
               ctx.save();
-              ctx.font = `600 ${Math.min(11, Math.max(9, size * 0.24))}px "Noto Sans TC", sans-serif`;
+              ctx.font = `600 ${Math.min(11, Math.max(9, size * 0.23))}px "JetBrains Mono", "Noto Sans TC", monospace`;
               ctx.textAlign = 'center';
-              ctx.fillStyle = 'rgba(11, 10, 14, 0.82)';
               const label = tile.site.name.slice(0, 7);
               const tw = ctx.measureText(label).width + 8;
-              ctx.fillRect(sx - tw / 2, sy + size * 0.38, tw, 14);
+              ctx.fillStyle = 'rgba(4, 13, 17, 0.9)';
+              ctx.fillRect(Math.round(sx - tw / 2), Math.round(sy + size * 0.36), Math.round(tw), 14);
+              ctx.strokeStyle =
+                tile.site.type === 'titan_lair'
+                  ? 'rgba(255,77,109,0.75)'
+                  : tile.site.type === 'ancestor_tomb'
+                    ? 'rgba(232,121,249,0.75)'
+                    : 'rgba(45,212,191,0.45)';
+              ctx.lineWidth = 1;
+              ctx.strokeRect(Math.round(sx - tw / 2), Math.round(sy + size * 0.36), Math.round(tw), 14);
               ctx.fillStyle =
                 tile.site.type === 'titan_lair'
-                  ? '#fca5a5'
+                  ? '#ff8fa3'
                   : tile.site.type === 'ancestor_tomb'
-                    ? '#e9d5ff'
-                    : '#f3e5c8';
-              ctx.fillText(label, sx, sy + size * 0.38 + 10.5);
+                    ? '#f0abfc'
+                    : '#e2f0ec';
+              ctx.fillText(label, sx, sy + size * 0.36 + 10.5);
               ctx.restore();
             }
           }
 
+          // Active War Front crossed pixel sabers + crimson pulse!
           if (tile.activeWar) {
+            blitPixelSprite(
+              ctx,
+              WAR_SABERS_SPRITE.grid,
+              WAR_SABERS_SPRITE.palette,
+              'war_sabers',
+              sx + size * 0.3,
+              sy - size * 0.3,
+              Math.max(16, size * 0.55),
+              0.95,
+            );
             ctx.save();
-            ctx.strokeStyle = `rgba(239, 68, 68, ${0.55 + pulse * 0.45})`;
-            ctx.lineWidth = 2.5;
-            ctx.beginPath();
-            ctx.arc(sx, sy, size * 0.68, 0, Math.PI * 2);
+            ctx.strokeStyle = `rgba(255, 77, 109, ${0.5 + pulse * 0.5})`;
+            ctx.lineWidth = 2.2;
+            drawHexPolygon(ctx, sx, sy, size - 3);
             ctx.stroke();
             ctx.restore();
           }
 
+          // Active Threat dashed magenta/coral warning
           if (tile.activeThreat && tile.site?.type !== 'titan_lair') {
             ctx.save();
-            ctx.strokeStyle = `rgba(245, 158, 11, ${0.45 + pulse * 0.45})`;
+            ctx.strokeStyle = `rgba(232, 121, 249, ${0.45 + pulse * 0.45})`;
             ctx.setLineDash([4, 3]);
             ctx.lineWidth = 2;
-            ctx.beginPath();
-            ctx.arc(sx, sy, size * 0.62, 0, Math.PI * 2);
+            drawHexPolygon(ctx, sx, sy, size - 4);
             ctx.stroke();
             ctx.restore();
           }
 
+          // Adjacent reachable travel outline (Chartreuse-Teal Qud highlight!)
           if (isAdj && !wState.activeCombat && !wState.activeDelve && !wState.activeEncounter) {
             drawHexPolygon(ctx, sx, sy, size - 2.5);
-            ctx.strokeStyle = isHover ? 'rgba(251, 191, 36, 0.95)' : 'rgba(251, 191, 36, 0.34)';
+            ctx.strokeStyle = isHover ? 'rgba(163, 230, 53, 0.98)' : 'rgba(163, 230, 53, 0.34)';
             ctx.lineWidth = isHover ? 2.6 : 1.5;
             ctx.stroke();
           } else if (isHover) {
             drawHexPolygon(ctx, sx, sy, size - 2);
-            ctx.strokeStyle = 'rgba(243, 229, 200, 0.6)';
+            ctx.strokeStyle = 'rgba(45, 212, 191, 0.78)';
             ctx.lineWidth = 1.6;
             ctx.stroke();
           }
         }
       }
 
-      // Render Hero Token
+      // Render Hero's ACTUAL 16x16 Race Pixel Sprite on top with Qud tactical brackets!
       const hp = hexToPixel(heroHex.q, heroHex.r, size);
       const hx = hp.x - camX + vw / 2;
       const hy = hp.y - camY + vh / 2;
+      const heroSprite = RACE_SPRITES[wState.hero.race];
+      const hSize = Math.max(24, Math.round(size * 0.92));
 
       ctx.save();
-      ctx.strokeStyle = `rgba(251, 191, 36, ${0.55 + pulse * 0.45})`;
-      ctx.lineWidth = 2.6;
+      // Glowing Chartreuse-Teal corner reticle around your character
+      const b = Math.round(hSize * 0.56);
+      const arm = Math.max(5, Math.round(size * 0.18));
+      ctx.fillStyle = 'rgba(4, 13, 17, 0.72)';
+      ctx.fillRect(Math.round(hx - b), Math.round(hy - b), b * 2, b * 2);
+
+      ctx.strokeStyle = `rgba(163, 230, 53, ${0.65 + pulse * 0.35})`;
+      ctx.lineWidth = 2.2;
       ctx.beginPath();
-      ctx.arc(hx, hy, size * (0.42 + pulse * 0.08), 0, Math.PI * 2);
+      // Top-left
+      ctx.moveTo(hx - b, hy - b + arm);
+      ctx.lineTo(hx - b, hy - b);
+      ctx.lineTo(hx - b + arm, hy - b);
+      // Top-right
+      ctx.moveTo(hx + b - arm, hy - b);
+      ctx.lineTo(hx + b, hy - b);
+      ctx.lineTo(hx + b, hy - b + arm);
+      // Bottom-left
+      ctx.moveTo(hx - b, hy + b - arm);
+      ctx.lineTo(hx - b, hy + b);
+      ctx.lineTo(hx - b + arm, hy + b);
+      // Bottom-right
+      ctx.moveTo(hx + b - arm, hy + b);
+      ctx.lineTo(hx + b, hy + b);
+      ctx.lineTo(hx + b, hy + b - arm);
       ctx.stroke();
 
-      ctx.fillStyle = '#fbbf24';
-      ctx.strokeStyle = '#140f19';
-      ctx.lineWidth = 2.4;
-      ctx.beginPath();
-      ctx.moveTo(hx, hy - size * 0.38);
-      ctx.lineTo(hx + size * 0.26, hy + size * 0.14);
-      ctx.lineTo(hx, hy + size * 0.34);
-      ctx.lineTo(hx - size * 0.26, hy + size * 0.14);
-      ctx.closePath();
-      ctx.fill();
-      ctx.stroke();
+      blitPixelSprite(
+        ctx,
+        heroSprite.grid,
+        heroSprite.palette,
+        `hero_race_${wState.hero.race}`,
+        hx,
+        hy,
+        hSize,
+        1,
+      );
       ctx.restore();
 
       ctx.restore();
@@ -545,7 +444,7 @@ export function HexMapCanvas({
 
   const setZoomSmooth = (nextZoomRaw: number) => {
     const oldZoom = cameraRef.current.zoom;
-    const nextZoom = Math.max(24, Math.min(64, nextZoomRaw));
+    const nextZoom = Math.max(26, Math.min(68, nextZoomRaw));
     const ratio = nextZoom / oldZoom;
     cameraRef.current.x *= ratio;
     cameraRef.current.y *= ratio;
@@ -589,7 +488,6 @@ export function HexMapCanvas({
       pointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
     }
 
-    // Two-finger pinch-to-zoom on mobile!
     if (pinchRef.current.active && pointersRef.current.size === 2) {
       const pts = [...pointersRef.current.values()];
       const dist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
@@ -663,62 +561,62 @@ export function HexMapCanvas({
         setZoomSmooth(cameraRef.current.zoom + (e.deltaY < 0 ? 4 : -4));
       }}
     >
-      <canvas ref={canvasRef} className="w-full h-full block" />
+      <canvas ref={canvasRef} className="w-full h-full block pixelated" />
 
-      {/* Mobile Compact Vital Mini-HUD Pill (visible only < lg) */}
+      {/* Mobile Compact Vital Mini-HUD Strip (< lg) */}
       <div className="lg:hidden pointer-events-none absolute top-2 inset-x-2 flex justify-center">
-        <div className="parchment-panel rounded-full px-3 py-1 text-[11px] font-numeric flex items-center gap-2.5 shadow-lg">
-          <span className="text-rose-300 inline-flex items-center gap-0.5 font-bold">
+        <div className="qud-panel px-3 py-1 text-[11px] font-numeric flex items-center gap-2.5 shadow-lg border-teal-400/50">
+          <span className="text-lime-400 inline-flex items-center gap-0.5 font-bold">
             <Heart className="w-3 h-3" /> {hero.hp}/{hero.maxHp}
           </span>
-          <span className="text-amber-300 inline-flex items-center gap-0.5">
+          <span className="text-teal-300 inline-flex items-center gap-0.5">
             <Zap className="w-3 h-3" /> {hero.stamina}
           </span>
-          <span className="text-purple-300 inline-flex items-center gap-0.5">
+          <span className="text-fuchsia-400 inline-flex items-center gap-0.5">
             <Flame className="w-3 h-3" /> {hero.corruption}
           </span>
-          <span className="text-yellow-300 inline-flex items-center gap-0.5">
+          <span className="text-[#f4a261] inline-flex items-center gap-0.5">
             <Coins className="w-3 h-3" /> {hero.gold}
           </span>
-          <span className="text-stone-300 inline-flex items-center gap-0.5">
+          <span className="text-teal-100 inline-flex items-center gap-0.5">
             <Utensils className="w-3 h-3" /> {hero.consumables.rations}
           </span>
         </div>
       </div>
 
-      {/* Top-Left Region & Coordinates Cartouche */}
-      <div className="pointer-events-none absolute top-11 lg:top-3 left-2.5 lg:left-3 parchment-panel rounded-lg px-3 py-1.5 lg:px-3.5 lg:py-2 text-[11px] lg:text-xs max-w-[235px] lg:max-w-xs">
-        <div className="flex items-center gap-1.5 text-amber-300 font-chronicle font-bold">
-          <Compass className="w-3.5 h-3.5 shrink-0" />
+      {/* Top-Left Qud Cartographic Scanner Readout */}
+      <div className="pointer-events-none absolute top-11 lg:top-3 left-2.5 lg:left-3 qud-panel px-3 py-1.5 lg:px-3.5 lg:py-2 text-[11px] lg:text-xs max-w-[240px] lg:max-w-xs">
+        <div className="flex items-center gap-1.5 text-teal-300 font-numeric font-bold">
+          <Compass className="w-3.5 h-3.5 text-lime-400 shrink-0" />
           <span className="truncate">{inspected.regionName}</span>
-          <span className="font-numeric text-[10px] text-amber-400/80">
-            ({inspected.q},{inspected.r})
+          <span className="text-[10px] text-[#f4a261]">
+            [{inspected.q},{inspected.r}]
           </span>
         </div>
-        <div className="text-stone-300 mt-0.5 flex flex-wrap items-center gap-x-1.5">
+        <div className="text-[#e2f0ec] mt-0.5 flex flex-wrap items-center gap-x-1.5">
           <span>{BIOME_INFO[inspected.biome].name}</span>
-          <span className="text-stone-500">｜</span>
-          <span>階級 {inspected.frontierTier}</span>
-          {inspected.isRoad && <span className="text-amber-300">｜商道</span>}
+          <span className="text-teal-700">|</span>
+          <span className="font-numeric text-teal-300">T{inspected.frontierTier}</span>
+          {inspected.isRoad && <span className="text-[#f4a261]">| 古商道</span>}
         </div>
         {inspectedFaction && !inspectedFaction.isExtinct && (
-          <div className="text-[10px] mt-0.5 truncate" style={{ color: inspectedFaction.color }}>
+          <div className="text-[10px] mt-0.5 truncate font-bold" style={{ color: inspectedFaction.color }}>
             疆域：{inspectedFaction.name}
           </div>
         )}
         {inspected.site && (
-          <div className="text-[10px] lg:text-[11px] text-amber-200 mt-1 border-t border-amber-500/20 pt-1">
+          <div className="text-[10px] lg:text-[11px] text-lime-300 mt-1 border-t border-teal-500/25 pt-1">
             <span className="font-bold">
-              {inspected.site.name}（{SITE_TYPE_LABELS[inspected.site.type].name}）
+              {inspected.site.name} ({SITE_TYPE_LABELS[inspected.site.type].name})
             </span>
             {inspected.siteState?.underSiegeByFactionId && (
-              <span className="ml-1 text-rose-400 font-bold">【圍城！】</span>
+              <span className="ml-1 text-rose-400 font-bold">[圍城戰火]</span>
             )}
           </div>
         )}
       </div>
 
-      {/* Mobile Floating Current-Tile Quick Action CTA (visible < lg) */}
+      {/* Mobile Floating Site Action CTA (< lg) */}
       {currentHasAction && !world.activeCombat && !world.activeDelve && !world.activeEncounter && (
         <div className="lg:hidden absolute bottom-14 inset-x-3 flex justify-center">
           <button
@@ -730,117 +628,94 @@ export function HexMapCanvas({
               }
               onOpenAdventureTab?.();
             }}
-            className="w-full max-w-sm py-2.5 px-4 rounded-xl bg-gradient-to-r from-amber-600 via-amber-500 to-yellow-600 text-stone-950 font-chronicle font-black text-sm shadow-xl shadow-black/60 flex items-center justify-center gap-2 cursor-pointer"
+            className="w-full max-w-sm py-2.5 px-4 bg-teal-400 text-[#051115] border-2 border-lime-300 font-numeric font-black text-sm shadow-xl shadow-black/75 flex items-center justify-center gap-2 cursor-pointer"
           >
             <Swords className="w-4 h-4 shrink-0" />
             <span className="truncate">
               {currentIsSettlement
-                ? `進入聚落「${currentTile.site!.name}」（交談・市集・懸賞）`
+                ? `進入聚落「${currentTile.site!.name}」`
                 : `探索「${currentTile.site?.name ?? currentTile.activeWar?.name ?? currentTile.activeThreat?.name}」`}
             </span>
           </button>
         </div>
       )}
 
-      {/* Mobile Expandable 6-Direction Thumb Compass Pad (bottom-right) */}
+      {/* Mobile Expandable 6-Direction Thumb Compass Pad */}
       <div
         className="lg:hidden absolute bottom-2.5 right-2.5 flex flex-col items-end gap-1.5"
         onPointerDown={(e) => e.stopPropagation()}
       >
         {showThumbPad && (
-          <div className="parchment-panel rounded-xl p-2 grid grid-cols-3 gap-1.5 shadow-xl">
-            <button
-              type="button"
-              onClick={() => moveToHex({ q: hero.hex.q, r: hero.hex.r - 1 })}
-              className="w-11 h-9 rounded-lg bg-stone-900 border border-amber-500/35 text-xs text-amber-100 font-bold active:bg-amber-600/40"
-            >
-              北
-            </button>
-            <button
-              type="button"
-              onClick={() => moveToHex({ q: hero.hex.q + 1, r: hero.hex.r - 1 })}
-              className="w-11 h-9 rounded-lg bg-stone-900 border border-amber-500/35 text-xs text-amber-100 font-bold active:bg-amber-600/40"
-            >
-              東北
-            </button>
-            <button
-              type="button"
-              onClick={() => moveToHex({ q: hero.hex.q + 1, r: hero.hex.r })}
-              className="w-11 h-9 rounded-lg bg-stone-900 border border-amber-500/35 text-xs text-amber-100 font-bold active:bg-amber-600/40"
-            >
-              東
-            </button>
-            <button
-              type="button"
-              onClick={() => moveToHex({ q: hero.hex.q - 1, r: hero.hex.r })}
-              className="w-11 h-9 rounded-lg bg-stone-900 border border-amber-500/35 text-xs text-amber-100 font-bold active:bg-amber-600/40"
-            >
-              西
-            </button>
-            <button
-              type="button"
-              onClick={() => moveToHex({ q: hero.hex.q - 1, r: hero.hex.r + 1 })}
-              className="w-11 h-9 rounded-lg bg-stone-900 border border-amber-500/35 text-xs text-amber-100 font-bold active:bg-amber-600/40"
-            >
-              西南
-            </button>
-            <button
-              type="button"
-              onClick={() => moveToHex({ q: hero.hex.q, r: hero.hex.r + 1 })}
-              className="w-11 h-9 rounded-lg bg-stone-900 border border-amber-500/35 text-xs text-amber-100 font-bold active:bg-amber-600/40"
-            >
-              南
-            </button>
+          <div className="qud-panel p-2 grid grid-cols-3 gap-1.5 shadow-xl">
+            {(
+              [
+                ['北', 0, -1],
+                ['東北', 1, -1],
+                ['東', 1, 0],
+                ['西', -1, 0],
+                ['西南', -1, 1],
+                ['南', 0, 1],
+              ] as const
+            ).map(([label, dq, dr]) => (
+              <button
+                key={label}
+                type="button"
+                onClick={() => moveToHex({ q: hero.hex.q + dq, r: hero.hex.r + dr })}
+                className="w-11 h-9 bg-[#040d11] border border-teal-400/50 text-xs text-lime-300 font-bold active:bg-teal-500/30"
+              >
+                {label}
+              </button>
+            ))}
           </div>
         )}
         <button
           type="button"
           onClick={() => setShowThumbPad((v) => !v)}
-          className={`parchment-panel px-2.5 py-2 rounded-lg text-xs font-bold flex items-center gap-1 cursor-pointer ${
-            showThumbPad ? 'border-amber-400 text-amber-200' : 'text-stone-300'
+          className={`qud-panel px-2.5 py-2 text-xs font-bold flex items-center gap-1 cursor-pointer ${
+            showThumbPad ? 'border-lime-400 text-lime-300' : 'text-teal-200'
           }`}
         >
           <Navigation className="w-3.5 h-3.5" /> 羅盤移動
         </button>
       </div>
 
-      {/* Bottom-Left Map Legend & Controls */}
+      {/* Bottom-Left Qud Legend & Controls */}
       <div
         className="absolute bottom-2.5 left-2.5 flex flex-col gap-1.5"
         onPointerDown={(e) => e.stopPropagation()}
       >
-        <div className="hidden lg:flex parchment-panel rounded-lg px-3 py-1.5 text-[11px] text-stone-300 flex-wrap items-center gap-x-3 gap-y-1">
+        <div className="hidden lg:flex qud-panel px-3 py-1.5 text-[11px] font-numeric text-teal-100/80 flex-wrap items-center gap-x-3 gap-y-1">
           <span className="inline-flex items-center gap-1">
-            <span className="w-2.5 h-2.5 rounded-full bg-amber-400 inline-block" /> 英雄／聚落
+            <span className="w-2.5 h-2.5 bg-lime-400 inline-block" /> 角色/可行
           </span>
           <span className="inline-flex items-center gap-1">
-            <span className="w-2.5 h-2.5 rounded-full bg-orange-400 inline-block" /> 地下城
+            <span className="w-2.5 h-2.5 bg-teal-400 inline-block" /> 城堡/神壇
           </span>
           <span className="inline-flex items-center gap-1">
-            <span className="w-2.5 h-2.5 rounded-full bg-sky-300 inline-block" /> 神壇
+            <span className="w-2.5 h-2.5 bg-[#e87a5d] inline-block" /> 城鎮/遺跡
           </span>
           <span className="inline-flex items-center gap-1">
-            <span className="w-2.5 h-2.5 rounded-full bg-purple-400 inline-block" /> 先祖古墓
+            <span className="w-2.5 h-2.5 bg-fuchsia-400 inline-block" /> 古墓/裂隙
           </span>
           <span className="inline-flex items-center gap-1">
-            <span className="w-2.5 h-2.5 rounded-full bg-rose-500 inline-block" /> 巨獸／戰火
+            <span className="w-2.5 h-2.5 bg-rose-500 inline-block" /> 巨獸/戰火
           </span>
-          <span className="text-stone-500">點擊相鄰六角格或 WASD 移動・拖曳地圖</span>
+          <span className="text-teal-500">點擊鄰格・WASD・拖曳縮放</span>
         </div>
 
         <div className="flex items-center gap-1.5">
           <button
             type="button"
             onClick={() => focusCameraOn(world.hero.hex)}
-            className="parchment-panel px-2.5 py-2 lg:py-1.5 rounded-lg text-xs text-amber-200 hover:border-amber-400 flex items-center gap-1 cursor-pointer"
+            className="qud-panel px-2.5 py-2 lg:py-1.5 text-xs text-lime-300 hover:border-lime-400 flex items-center gap-1 cursor-pointer"
           >
             <LocateFixed className="w-3.5 h-3.5" />
-            <span className="hidden sm:inline">定位英雄</span>
+            <span className="hidden sm:inline">定位角色</span>
           </button>
           <button
             type="button"
             onClick={() => setZoomSmooth(cameraRef.current.zoom + 6)}
-            className="parchment-panel p-2 lg:p-1.5 rounded-lg text-amber-200 hover:border-amber-400 cursor-pointer"
+            className="qud-panel p-2 lg:p-1.5 text-teal-300 hover:border-lime-400 cursor-pointer"
             title="放大"
           >
             <ZoomIn className="w-4 h-4" />
@@ -848,13 +723,13 @@ export function HexMapCanvas({
           <button
             type="button"
             onClick={() => setZoomSmooth(cameraRef.current.zoom - 6)}
-            className="parchment-panel p-2 lg:p-1.5 rounded-lg text-amber-200 hover:border-amber-400 cursor-pointer"
+            className="qud-panel p-2 lg:p-1.5 text-teal-300 hover:border-lime-400 cursor-pointer"
             title="縮小"
           >
             <ZoomOut className="w-4 h-4" />
           </button>
-          <span className="hidden sm:inline parchment-panel px-2 py-1 rounded text-[11px] font-numeric text-stone-400">
-            {Math.round((zoomUi / 40) * 100)}%
+          <span className="hidden sm:inline qud-panel px-2 py-1 text-[11px] font-numeric text-teal-400">
+            {Math.round((zoomUi / 44) * 100)}%
           </span>
           <div className="hidden lg:flex items-center gap-1 ml-2">
             {HEX_DIRECTIONS.map((d, i) => {
@@ -866,7 +741,7 @@ export function HexMapCanvas({
                   onClick={() =>
                     moveToHex({ q: world.hero.hex.q + d.q, r: world.hero.hex.r + d.r })
                   }
-                  className="parchment-panel px-2 py-1 rounded text-[10px] text-stone-300 hover:text-amber-200 hover:border-amber-400 cursor-pointer"
+                  className="qud-panel px-2 py-1 text-[10px] font-numeric text-teal-200 hover:text-lime-300 hover:border-lime-400 cursor-pointer"
                   title={`往${labels[i]}方移動 1 格`}
                 >
                   {labels[i]}

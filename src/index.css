@@ -2,17 +2,44 @@
 
 @layer base {
   :root {
-    --font-serif: "Noto Serif TC", "Cinzel", Georgia, serif;
+    --font-serif: "Noto Serif TC", Georgia, serif;
     --font-sans: "Noto Sans TC", system-ui, -apple-system, sans-serif;
     --font-mono: "JetBrains Mono", ui-monospace, monospace;
+
+    --qud-void: #061317;
+    --qud-panel: #091b21;
+    --qud-surface: #0e262e;
+    --qud-deep: #040d11;
+    --qud-teal: #2dd4bf;
+    --qud-teal-dim: #174b56;
+    --qud-lime: #a3e635;
+    --qud-rust: #e87a5d;
+    --qud-ochre: #f4a261;
+    --qud-magenta: #e879f9;
+    --qud-crimson: #ff4d6d;
+    --qud-bone: #e2f0ec;
   }
 
   body {
     font-family: var(--font-sans);
-    background-color: #0b0a0e;
-    color: #ebe3d3;
+    background-color: var(--qud-void);
+    color: var(--qud-bone);
     -webkit-tap-highlight-color: transparent;
   }
+}
+
+.font-chronicle {
+  font-family: var(--font-serif);
+  letter-spacing: 0.03em;
+}
+
+.font-numeric {
+  font-family: var(--font-mono);
+}
+
+.pixelated {
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
 }
 
 .pb-safe {
@@ -23,40 +50,62 @@
   padding-top: env(safe-area-inset-top, 0px);
 }
 
-.font-chronicle {
-  font-family: var(--font-serif);
-}
-
-.font-numeric {
-  font-family: var(--font-mono);
-}
-
-/* Dark parchment & gold scrollbar */
+/* Oxidized verdigris scrollbars */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
 }
 
 ::-webkit-scrollbar-track {
-  background: rgba(15, 13, 20, 0.7);
+  background: #040d11;
 }
 
 ::-webkit-scrollbar-thumb {
-  background: rgba(180, 140, 72, 0.35);
-  border-radius: 999px;
+  background: rgba(45, 212, 191, 0.35);
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(217, 169, 89, 0.65);
+  background: rgba(163, 230, 53, 0.65);
 }
 
-.parchment-panel {
-  background: linear-gradient(180deg, rgba(24, 21, 30, 0.96) 0%, rgba(15, 13, 20, 0.98) 100%);
-  border: 1px solid rgba(202, 160, 86, 0.24);
-  box-shadow: inset 0 1px 0 rgba(255, 224, 168, 0.08), 0 12px 32px rgba(0, 0, 0, 0.55);
+/* Caves of Qud razor-sharp terminal & oxidized chrome frames */
+.qud-panel {
+  background: linear-gradient(180deg, rgba(10, 29, 35, 0.97) 0%, rgba(6, 19, 23, 0.99) 100%);
+  border: 1px solid rgba(45, 212, 191, 0.34);
+  box-shadow:
+    inset 0 0 0 1px rgba(4, 13, 17, 0.9),
+    inset 0 1px 0 rgba(94, 234, 212, 0.14),
+    0 10px 28px rgba(0, 0, 0, 0.65);
 }
 
-.gold-divider {
+.qud-inset {
+  background-color: rgba(4, 13, 17, 0.86);
+  border: 1px solid rgba(23, 75, 86, 0.85);
+}
+
+.qud-card {
+  background-color: rgba(11, 31, 38, 0.82);
+  border: 1px solid rgba(45, 212, 191, 0.24);
+  transition: border-color 120ms ease, background-color 120ms ease;
+}
+
+.qud-card:hover {
+  border-color: rgba(45, 212, 191, 0.65);
+  background-color: rgba(16, 44, 53, 0.9);
+}
+
+.qud-divider {
   height: 1px;
-  background: linear-gradient(90deg, transparent, rgba(212, 167, 87, 0.45), transparent);
+  background: linear-gradient(90deg, transparent, rgba(45, 212, 191, 0.45), rgba(232, 122, 93, 0.35), transparent);
+}
+
+/* Subtle CRT / salt-phosphor texture overlay (non-blocking) */
+.qud-scanlines {
+  background-image: repeating-linear-gradient(
+    0deg,
+    rgba(0, 0, 0, 0.14) 0px,
+    rgba(0, 0, 0, 0.14) 1px,
+    transparent 1px,
+    transparent 3px
+  );
 }

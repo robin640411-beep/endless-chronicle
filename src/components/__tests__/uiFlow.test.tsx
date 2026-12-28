@@ -23,6 +23,8 @@ beforeEach(() => {
     arc: vi.fn(),
     setLineDash: vi.fn(),
     fillText: vi.fn(),
+    drawImage: vi.fn(),
+    imageSmoothingEnabled: false,
     measureText: () => ({ width: 40 }),
   } as unknown as CanvasRenderingContext2D);
 

@@ -26,7 +26,7 @@ export interface PreHistoryResult {
   eraName: string;
 }
 
-const FACTION_COLORS = ['#d99b43', '#5ea87e', '#b85c5c', '#6e8cd9', '#a672cc', '#4da8a8', '#cc7a43'];
+const FACTION_COLORS = ['#2dd4bf', '#a3e635', '#e87a5d', '#e879f9', '#38bdf8', '#f4a261', '#ff4d6d'];
 const ETHOS_LIST: Array<{ id: Faction['ethos']; label: string }> = [
   { id: 'expansionist', label: '鐵血擴張' },
   { id: 'zealot', label: '神諭狂信' },
