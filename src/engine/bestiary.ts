@@ -675,3 +675,113 @@ export function spawnThreatNemesisEnemy(
   };
   return { enemy, description: threat.description };
 }
+
+interface SquadMinionSpec {
+  idSuffix: string;
+  name: string;
+  roleLabel: string;
+  row: 'front' | 'back';
+  hpRatio: number;
+  atkRatio: number;
+  armorMod: number;
+  weakness: DamageTag;
+  sig: EnemyIntent['type'];
+  category: BestiaryEntry['category'];
+}
+
+const SQUAD_ROSTER: Record<string, SquadMinionSpec[]> = {
+  war: [
+    { idSuffix: 'shield', name: '戰團重盾兵', roleLabel: '前排重盾', row: 'front', hpRatio: 0.72, atkRatio: 0.65, armorMod: 1, weakness: 'sunder', sig: 'guard_counter', category: 'faction' },
+    { idSuffix: 'archer', name: '戰團長弓弩手', roleLabel: '後排狙擊', row: 'back', hpRatio: 0.55, atkRatio: 0.75, armorMod: -1, weakness: 'fire', sig: 'bleed_rend', category: 'faction' },
+    { idSuffix: 'sapper', name: '軍陣縱火投彈手', roleLabel: '後排火攻', row: 'back', hpRatio: 0.52, atkRatio: 0.72, armorMod: -1, weakness: 'poison', sig: 'armor_break', category: 'faction' },
+  ],
+  delve: [
+    { idSuffix: 'bone_bow', name: '地城骸骨射手', roleLabel: '後排狙擊', row: 'back', hpRatio: 0.55, atkRatio: 0.72, armorMod: -1, weakness: 'holy', sig: 'bleed_rend', category: 'dungeon' },
+    { idSuffix: 'crypt_hex', name: '陵墓咒術師', roleLabel: '後排秘咒', row: 'back', hpRatio: 0.52, atkRatio: 0.75, armorMod: -1, weakness: 'holy', sig: 'abyssal_curse', category: 'dungeon' },
+    { idSuffix: 'ghoul', name: '掘墓食屍撲獵者', roleLabel: '前排突襲', row: 'front', hpRatio: 0.65, atkRatio: 0.68, armorMod: -1, weakness: 'fire', sig: 'poison_spit', category: 'dungeon' },
+  ],
+  wilderness: [
+    { idSuffix: 'flanker', name: '側翼伏擊狩獵者', roleLabel: '前排突襲', row: 'front', hpRatio: 0.62, atkRatio: 0.66, armorMod: -1, weakness: 'fire', sig: 'bleed_rend', category: 'biome' },
+    { idSuffix: 'skirmisher', name: '荒野毒鏢游擊手', roleLabel: '後排游擊', row: 'back', hpRatio: 0.52, atkRatio: 0.7, armorMod: -1, weakness: 'poison', sig: 'poison_spit', category: 'biome' },
+    { idSuffix: 'stalker', name: '裂脊嗥叫魔犬', roleLabel: '前排群狼', row: 'front', hpRatio: 0.58, atkRatio: 0.68, armorMod: -1, weakness: 'sunder', sig: 'heavy_strike', category: 'biome' },
+  ],
+  nemesis: [
+    { idSuffix: 'zealot', name: '狂信親衛鐵甲兵', roleLabel: '前排護衛', row: 'front', hpRatio: 0.55, atkRatio: 0.62, armorMod: 0, weakness: 'sunder', sig: 'guard_counter', category: 'dungeon' },
+    { idSuffix: 'acolyte', name: '裂隙詠咒侍僧', roleLabel: '後排秘咒', row: 'back', hpRatio: 0.45, atkRatio: 0.68, armorMod: -1, weakness: 'holy', sig: 'abyssal_curse', category: 'dungeon' },
+  ],
+  titan: [
+    { idSuffix: 'spawn_a', name: '深淵畸變幼體', roleLabel: '後排寄生', row: 'back', hpRatio: 0.28, atkRatio: 0.45, armorMod: -2, weakness: 'fire', sig: 'poison_spit', category: 'biome' },
+    { idSuffix: 'spawn_b', name: '星骸碎屑游魂', roleLabel: '後排侵蝕', row: 'back', hpRatio: 0.25, atkRatio: 0.45, armorMod: -2, weakness: 'holy', sig: 'abyssal_curse', category: 'biome' },
+  ],
+};
+
+/**
+ * Generates 1 to 2 tactical squad allies (Frontline + Backline formations) to fight alongside
+ * the primary enemy so combat becomes a dynamic multi-unit squad clash instead of 1v1!
+ */
+export function spawnSquadAllies(
+  world: WorldState,
+  primary: EnemyInstance,
+  source: 'wilderness' | 'delve' | 'war' | 'titan' | 'nemesis' | 'ambush',
+  rng: Rng,
+): EnemyInstance[] {
+  primary.row = primary.row ?? 'front';
+  primary.roleLabel =
+    primary.roleLabel ??
+    (primary.tier === 4
+      ? '遺忘巨獸'
+      : primary.isNemesis
+        ? '戰陣首領'
+        : source === 'war'
+          ? '先鋒隊長'
+          : '前排主力');
+
+  const key = source === 'ambush' ? 'wilderness' : source;
+  const pool = SQUAD_ROSTER[key] ?? SQUAD_ROSTER.wilderness;
+  const count = source === 'war' || source === 'nemesis' ? 2 : source === 'titan' ? 1 : rng.int(1, 2);
+
+  // Tune individual enemy attack slightly when fighting as a multi-unit pack so 1v3 feels tense & fair!
+  if (count >= 1 && primary.tier < 4) {
+    primary.attack = Math.max(5, Math.round(primary.attack * 0.85));
+    primary.intent = rollEnemyIntent(
+      { attack: primary.attack, tier: primary.tier, category: primary.category },
+      rng,
+    );
+  }
+
+  const chosen = rng.shuffle(pool).slice(0, count);
+  return chosen.map((spec, idx) => {
+    const maxHp = Math.max(12, Math.round(primary.maxHp * spec.hpRatio));
+    const atk = Math.max(4, Math.round(primary.attack * spec.atkRatio));
+    const armor = Math.max(0, primary.baseArmor + spec.armorMod);
+    const tier = Math.max(1, primary.tier - 1) as 1 | 2 | 3 | 4;
+    const minion: EnemyInstance = {
+      id: `${primary.id}_ally_${idx}_${spec.idSuffix}`,
+      bestiaryId: `squad_${spec.idSuffix}`,
+      name: spec.name,
+      tier,
+      category: spec.category,
+      row: spec.row,
+      roleLabel: spec.roleLabel,
+      hp: maxHp,
+      maxHp,
+      armor,
+      baseArmor: armor,
+      attack: atk,
+      weakness: spec.weakness,
+      intent: rollEnemyIntent({ attack: atk, tier, category: spec.category }, rng, spec.sig),
+      bleeding: 0,
+      poisoned: 0,
+      burning: 0,
+      vulnerableTurns: 0,
+      guarding: false,
+      lootGold: Math.round((8 + tier * 6) * world.era.lootMod),
+    };
+    registerBestiaryEntry(
+      world,
+      minion,
+      `常與強敵結陣作戰的${spec.roleLabel}單位，善用陣形掩護與協同攻擊。`,
+    );
+    return minion;
+  });
+}

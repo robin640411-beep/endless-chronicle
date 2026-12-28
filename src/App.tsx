@@ -13,6 +13,7 @@ import {
 import { getSeasonName } from './engine/simulation';
 import { useGameStore } from './store/gameStore';
 import { AdventurePanel } from './components/AdventurePanel';
+import { BattleScreen } from './components/BattleScreen';
 import { GenesisScreen } from './components/GenesisScreen';
 import { HeroSidebar } from './components/HeroSidebar';
 import { HexMapCanvas } from './components/HexMapCanvas';
@@ -49,7 +50,7 @@ export function App() {
 
   const townTabNonce = useGameStore((s) => s.townTabNonce);
   const hasUrgentPanel = Boolean(
-    world?.activeCombat || world?.activeDelve || world?.activeEncounter || world?.activeNpcId,
+    world?.activeDelve || world?.activeEncounter || world?.activeNpcId,
   );
   useEffect(() => {
     if (hasUrgentPanel) {
@@ -250,6 +251,7 @@ export function App() {
         </div>
       )}
 
+      {world.activeCombat && world.worldMode === 'adventuring' && <BattleScreen />}
       {showLegendsOverlay && world.worldMode !== 'legends' && <LegendsModal fullScreen={false} />}
       {world.worldMode === 'legends' && <LegendsModal fullScreen={true} />}
       {world.worldMode === 'succession' && <SuccessionModal />}

@@ -2,6 +2,7 @@ import {
   spawnBiomeEnemy,
   spawnCorruptedHeroEnemy,
   spawnForgottenBeastEnemy,
+  spawnSquadAllies,
   spawnThreatNemesisEnemy,
 } from './bestiary';
 import { startCombat } from './combat';
@@ -297,7 +298,8 @@ export function resolveEncounterChoice(
     world.activeEncounter = null;
     if (fallen) {
       const { enemy, description } = spawnCorruptedHeroEnemy(world, fallen, rng);
-      startCombat(world, enemy, description, 'nemesis', { siteId: enc.siteId });
+      const allies = spawnSquadAllies(world, enemy, 'nemesis', rng);
+      startCombat(world, enemy, description, 'nemesis', { siteId: enc.siteId, allies });
       return { triggeredCombat: true, message: `與墮落先祖「${fallen.name}」展開宿命死戰！` };
     }
   }
@@ -396,7 +398,8 @@ export function resolveEncounterChoice(
     world.activeEncounter = null;
     if (beast) {
       const { enemy, description } = spawnForgottenBeastEnemy(world, beast, rng);
-      startCombat(world, enemy, description, 'titan', { siteId: enc.siteId });
+      const allies = spawnSquadAllies(world, enemy, 'titan', rng);
+      startCombat(world, enemy, description, 'titan', { siteId: enc.siteId, allies });
       return { triggeredCombat: true, message: `與遺忘巨獸「${beast.name}」展開生死對決！` };
     }
   }
@@ -431,7 +434,8 @@ export function resolveEncounterChoice(
       enemy.maxHp += 12;
       enemy.hp = enemy.maxHp;
       enemy.warId = war.id;
-      startCombat(world, enemy, description, 'war');
+      const allies = spawnSquadAllies(world, enemy, 'war', rng);
+      startCombat(world, enemy, description, 'war', { allies });
       return { triggeredCombat: true, message: `殺入「${war.name}」前線與敵方將領交鋒！` };
     }
     if (choiceId === 'war_diplomacy' && war) {
@@ -483,7 +487,8 @@ export function resolveEncounterChoice(
     }
     world.activeEncounter = null;
     const { enemy, description } = spawnBiomeEnemy(world, 'ashen_waste', 1, rng);
-    startCombat(world, enemy, description, 'ambush');
+    const allies = spawnSquadAllies(world, enemy, 'ambush', rng);
+    startCombat(world, enemy, description, 'ambush', { allies });
     return { triggeredCombat: true, message: `翻找屍骸時驚動了啃骨怪物「${enemy.name}」！` };
   }
 
@@ -493,7 +498,8 @@ export function resolveEncounterChoice(
     world.activeEncounter = null;
     if (threat) {
       const { enemy, description } = spawnThreatNemesisEnemy(world, threat, rng);
-      startCombat(world, enemy, description, 'nemesis');
+      const allies = spawnSquadAllies(world, enemy, 'nemesis', rng);
+      startCombat(world, enemy, description, 'nemesis', { allies });
       return { triggeredCombat: true, message: `直面世界危機首腦「${threat.nemesisName}」！` };
     }
   }

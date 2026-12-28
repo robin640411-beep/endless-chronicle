@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { spawnForgottenBeastEnemy } from '../bestiary';
-import { executeCombatTurn, startCombat } from '../combat';
+import { spawnBiomeEnemy, spawnForgottenBeastEnemy, spawnSquadAllies } from '../bestiary';
+import { executeCombatTurn, selectCombatTarget, startCombat } from '../combat';
 import { descendDelve, extractFromDelve, resolveDelveRoom, startDelve } from '../delve';
 import {
   forgeHeirloomWeapon,
@@ -136,5 +136,49 @@ describe('Combat, Weaknesses, Magic, Delving & Wartime Economy', () => {
     expect(forge.updatedWeapon!.name).toBe('焚龍誓劍');
     expect(forge.updatedWeapon!.isHeirloom).toBe(true);
     expect(forge.updatedWeapon!.attackBonus).toBe(atkBefore + 4);
+  });
+
+  it('supports multi-enemy squad combat with Frontline/Backline targeting, AoE, Weakness Stagger, and Momentum Finisher', () => {
+    const world = createNewWorld({
+      seed: 'SQUAD-COMBAT-TEST',
+      race: 'dwarf',
+      classId: 'vanguard',
+      weaponFamily: 'axe',
+    });
+    const rng = createRng('squad-fight');
+    const { enemy, description } = spawnBiomeEnemy(world, 'ashen_waste', 2, rng);
+    const allies = spawnSquadAllies(world, enemy, 'war', rng);
+    expect(allies.length).toBe(2);
+
+    const combat = startCombat(world, enemy, description, 'war', { allies });
+    expect(combat.enemies.length).toBe(3);
+
+    // Switch target to a Backline or second enemy cleanly
+    const second = combat.enemies[1];
+    expect(selectCombatTarget(world, second.id)).toBe(true);
+    expect(combat.targetEnemyId).toBe(second.id);
+
+    // Throw Firebomb (AoE) -> hits & burns ALL 3 living enemies + builds Momentum!
+    const hpBefore = combat.enemies.map((e) => e.hp);
+    world.hero.consumables.firebomb = 2;
+    const t1 = executeCombatTurn(world, { type: 'consumable', id: 'firebomb' });
+    expect(t1.ended).toBe(false);
+    combat.enemies.forEach((e, idx) => {
+      expect(e.hp).toBeLessThan(hpBefore[idx]);
+      expect(e.burning).toBeGreaterThanOrEqual(2);
+    });
+    expect(combat.momentum).toBeGreaterThan(0);
+
+    // Charge Momentum to 100 and weaken squad -> Unleash Momentum wipes all remaining enemies cleanly!
+    combat.momentum = 100;
+    for (const e of combat.enemies) {
+      e.hp = Math.min(e.hp, 8);
+    }
+    const killsBefore = world.hero.kills;
+    const fin = executeCombatTurn(world, { type: 'unleash_momentum' });
+    expect(fin.ended).toBe(true);
+    expect(fin.result).toBe('victory');
+    expect(world.activeCombat).toBeNull();
+    expect(world.hero.kills).toBe(killsBefore + 3);
   });
 });

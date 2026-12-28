@@ -105,6 +105,7 @@ export interface WeaponSkill {
   corruptionCost?: number;
   damageMultiplier: number;
   tag: DamageTag;
+  targetScope?: 'single' | 'cleave' | 'all' | 'ranged';
   effect?:
     | 'parry_riposte'
     | 'multi_strike'
@@ -615,6 +616,9 @@ export interface EnemyInstance {
   tier: 1 | 2 | 3 | 4;
   category: BestiaryEntry['category'];
   race?: RaceId;
+  row?: 'front' | 'back';
+  roleLabel?: string;
+  staggeredTurns?: number;
   hp: number;
   maxHp: number;
   armor: number;
@@ -637,10 +641,21 @@ export interface EnemyInstance {
   isNemesis?: boolean;
 }
 
+export interface CombatEffectBadge {
+  targetId: string;
+  text: string;
+  tone: 'dmg' | 'weak' | 'stagger' | 'heal' | 'shield' | 'miss';
+}
+
 export interface CombatState {
   id: string;
+  /** Currently focused living enemy (kept synced with targetEnemyId for compatibility) */
   enemy: EnemyInstance;
+  /** Full enemy squad (1-4 enemies split across frontline & backline!) */
+  enemies: EnemyInstance[];
+  targetEnemyId: string;
   turn: number;
+  momentum: number; // 0..100 -> unleash free full-squad finisher!
   heroGuarding: boolean;
   heroShield: number;
   heroVenomActive: boolean;
@@ -648,6 +663,7 @@ export interface CombatState {
   classArtCooldown: number;
   miracleUsed: boolean;
   log: string[];
+  lastEffects?: CombatEffectBadge[];
   source: 'wilderness' | 'delve' | 'war' | 'titan' | 'nemesis' | 'ambush';
   siteId?: string;
   questId?: string;

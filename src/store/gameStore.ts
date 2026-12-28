@@ -6,9 +6,15 @@ import {
   spawnCorruptedHeroEnemy,
   spawnDungeonGuardian,
   spawnForgottenBeastEnemy,
+  spawnSquadAllies,
   spawnThreatNemesisEnemy,
 } from '../engine/bestiary';
-import { executeCombatTurn, startCombat, type CombatAction } from '../engine/combat';
+import {
+  executeCombatTurn,
+  selectCombatTarget as selectCombatTargetInWorld,
+  startCombat,
+  type CombatAction,
+} from '../engine/combat';
 import { descendDelve, extractFromDelve, resolveDelveRoom, startDelve } from '../engine/delve';
 import { buildTileEncounter, resolveEncounterChoice } from '../engine/encounters';
 import { coordKey, hexDistance } from '../engine/hexMath';
@@ -164,6 +170,7 @@ interface GameStoreState {
   delveDescend: () => void;
   delveExtract: () => void;
   combatAction: (action: CombatAction) => void;
+  selectCombatTarget: (enemyId: string) => void;
   encounterChoose: (choiceId: string) => void;
 
   // Mortality, Succession & End-Anytime Legends Mode
@@ -185,7 +192,8 @@ function launchZoneEnemyCombat(world: WorldState, actor: ZoneActor) {
     const beast = world.mythos.titans.find((t) => t.id === actor.beastId);
     if (beast) {
       const { enemy, description } = spawnForgottenBeastEnemy(world, beast, rng);
-      startCombat(world, enemy, description, 'titan', { siteId: zone?.siteId, zoneActorId: actor.id });
+      const allies = spawnSquadAllies(world, enemy, 'titan', rng);
+      startCombat(world, enemy, description, 'titan', { siteId: zone?.siteId, zoneActorId: actor.id, allies });
       return;
     }
   }
@@ -193,7 +201,8 @@ function launchZoneEnemyCombat(world: WorldState, actor: ZoneActor) {
     const fallen = world.ancestors.find((a) => a.id === actor.fallenHeroId);
     if (fallen) {
       const { enemy, description } = spawnCorruptedHeroEnemy(world, fallen, rng);
-      startCombat(world, enemy, description, 'nemesis', { siteId: zone?.siteId, zoneActorId: actor.id });
+      const allies = spawnSquadAllies(world, enemy, 'nemesis', rng);
+      startCombat(world, enemy, description, 'nemesis', { siteId: zone?.siteId, zoneActorId: actor.id, allies });
       return;
     }
   }
@@ -201,7 +210,8 @@ function launchZoneEnemyCombat(world: WorldState, actor: ZoneActor) {
     const threat = world.threats.find((t) => t.id === actor.threatId);
     if (threat) {
       const { enemy, description } = spawnThreatNemesisEnemy(world, threat, rng);
-      startCombat(world, enemy, description, 'nemesis', { siteId: zone?.siteId, zoneActorId: actor.id });
+      const allies = spawnSquadAllies(world, enemy, 'nemesis', rng);
+      startCombat(world, enemy, description, 'nemesis', { siteId: zone?.siteId, zoneActorId: actor.id, allies });
       return;
     }
   }
@@ -223,7 +233,8 @@ function launchZoneEnemyCombat(world: WorldState, actor: ZoneActor) {
         );
       }
     }
-    startCombat(world, enemy, description, 'delve', { siteId: zone.siteId, zoneActorId: actor.id });
+    const allies = spawnSquadAllies(world, enemy, 'delve', rng);
+    startCombat(world, enemy, description, 'delve', { siteId: zone.siteId, zoneActorId: actor.id, allies });
     return;
   }
 
@@ -239,9 +250,12 @@ function launchZoneEnemyCombat(world: WorldState, actor: ZoneActor) {
     enemy.warId = actor.warId;
     enemy.name = actor.name;
   }
-  startCombat(world, enemy, description, actor.warId ? 'war' : 'wilderness', {
+  const source = actor.warId ? 'war' : 'wilderness';
+  const allies = spawnSquadAllies(world, enemy, source, rng);
+  startCombat(world, enemy, description, source, {
     siteId: zone?.siteId,
     zoneActorId: actor.id,
+    allies,
   });
 }
 
@@ -1342,6 +1356,16 @@ export const useGameStore = create<GameStoreState>((set, get) => {
       advanceWorldTime(world, 2, true);
       sfx.discover();
       commit(world, msg);
+    },
+
+    selectCombatTarget: (enemyId) => {
+      const current = get().world;
+      if (!current || !current.activeCombat) return;
+      const world = cloneWorld(current);
+      if (selectCombatTargetInWorld(world, enemyId)) {
+        sfx.step();
+        set({ world });
+      }
     },
 
     combatAction: (action) => {
