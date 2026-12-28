@@ -66,10 +66,11 @@ import { computeZoneFov, generateLocalZone, stepLocalZoneTurn } from '../engine/
 import { enhanceNarrativeWithAi } from '../narrative/narrativeService';
 import { buildTravelSnapshot } from '../narrative/offlineNarrator';
 import {
+  APP_BUILD_ID,
   clearSavedWorld,
   downloadTextFile,
   loadSettings,
-  loadWorldFromDb,
+  loadVersionedWorld,
   parseImportedWorldJson,
   saveSettings,
   saveWorldToDb,
@@ -112,8 +113,10 @@ interface GameStoreState {
   requestedTownTab: TownTabId | null;
   townTabNonce: number;
   lastToast: string | null;
+  updateResetNotice: string | null;
 
   hydrate: () => Promise<void>;
+  dismissUpdateResetNotice: () => void;
   startNewWorld: (opts: CreateWorldOptions) => void;
   resetToGenesis: () => void;
   focusCameraOn: (hex: HexCoord) => void;
@@ -282,17 +285,23 @@ export const useGameStore = create<GameStoreState>((set, get) => {
     requestedTownTab: null,
     townTabNonce: 0,
     lastToast: null,
+    updateResetNotice: null,
+
+    dismissUpdateResetNotice: () => set({ updateResetNotice: null }),
 
     hydrate: async () => {
       const settings = loadSettings();
       sfx.enabled = settings.soundEnabled;
-      const saved = await loadWorldFromDb();
+      const { world: saved, resetByUpdate } = await loadVersionedWorld();
       const upgraded = saved ? upgradeLegacySave(saved) : null;
       set({
         world: upgraded,
         settings,
         hydrated: true,
         cameraTarget: upgraded ? { ...upgraded.hero.hex } : null,
+        updateResetNotice: resetByUpdate
+          ? `偵測到版本更新（BUILD ${APP_BUILD_ID}），已自動清除舊版存檔，請直接展開全新冒險！`
+          : null,
       });
     },
 
@@ -302,6 +311,7 @@ export const useGameStore = create<GameStoreState>((set, get) => {
       set({
         world: next,
         showLegendsOverlay: false,
+        updateResetNotice: null,
         cameraTarget: { ...next.hero.hex },
         cameraRequestNonce: get().cameraRequestNonce + 1,
         lastToast: `創世完成！你正身處「${next.localZone?.title ?? next.mythos.worldName}」內部！`,

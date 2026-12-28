@@ -129,8 +129,14 @@ function geminiNarratePlugin(envApiKey: string | undefined): Plugin {
 
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), '');
+  const appBuildId =
+    process.env.GITHUB_SHA?.slice(0, 8) ||
+    (mode === 'test' || process.env.VITEST ? 'test-build' : `build-${Date.now().toString(36)}`);
   return {
     base: './',
+    define: {
+      __APP_BUILD_ID__: JSON.stringify(appBuildId),
+    },
     plugins: [react(), tailwindcss(), geminiNarratePlugin(env.GEMINI_API_KEY)],
     test: {
       environment: 'jsdom',

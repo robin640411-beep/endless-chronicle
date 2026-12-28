@@ -5,6 +5,28 @@ const DB_VERSION = 1;
 const STORE_NAME = 'saves';
 const SAVE_KEY = 'current_world';
 const SETTINGS_KEY = 'endless_chronicle_settings';
+const BUILD_ID_KEY = 'endless_chronicle_build_id';
+
+export const APP_BUILD_ID: string =
+  typeof __APP_BUILD_ID__ !== 'undefined' ? __APP_BUILD_ID__ : 'dev';
+
+type VersionedWorldRecord = WorldState & { _savedBuildId?: string };
+
+function readStoredBuildId(): string | null {
+  try {
+    return localStorage.getItem(BUILD_ID_KEY);
+  } catch {
+    return null;
+  }
+}
+
+function writeStoredBuildId(buildId: string): void {
+  try {
+    localStorage.setItem(BUILD_ID_KEY, buildId);
+  } catch {
+    // ignore
+  }
+}
 
 function openDb(): Promise<IDBDatabase | null> {
   if (typeof indexedDB === 'undefined') return Promise.resolve(null);
@@ -25,11 +47,13 @@ function openDb(): Promise<IDBDatabase | null> {
   });
 }
 
-export async function saveWorldToDb(world: WorldState): Promise<void> {
+export async function saveWorldToDb(world: WorldState, buildId = APP_BUILD_ID): Promise<void> {
+  const record: VersionedWorldRecord = { ...world, _savedBuildId: buildId };
+  writeStoredBuildId(buildId);
   const db = await openDb();
   if (!db) {
     try {
-      localStorage.setItem(SAVE_KEY, JSON.stringify(world));
+      localStorage.setItem(SAVE_KEY, JSON.stringify(record));
     } catch {
       // Ignore storage quota issues in non-browser environments
     }
@@ -38,7 +62,7 @@ export async function saveWorldToDb(world: WorldState): Promise<void> {
   await new Promise<void>((resolve) => {
     try {
       const tx = db.transaction(STORE_NAME, 'readwrite');
-      tx.objectStore(STORE_NAME).put(world, SAVE_KEY);
+      tx.objectStore(STORE_NAME).put(record, SAVE_KEY);
       tx.oncomplete = () => resolve();
       tx.onerror = () => resolve();
     } catch {
@@ -47,12 +71,12 @@ export async function saveWorldToDb(world: WorldState): Promise<void> {
   });
 }
 
-export async function loadWorldFromDb(): Promise<WorldState | null> {
+export async function loadWorldFromDb(): Promise<VersionedWorldRecord | null> {
   const db = await openDb();
   if (!db) {
     try {
       const raw = localStorage.getItem(SAVE_KEY);
-      return raw ? (JSON.parse(raw) as WorldState) : null;
+      return raw ? (JSON.parse(raw) as VersionedWorldRecord) : null;
     } catch {
       return null;
     }
@@ -61,12 +85,48 @@ export async function loadWorldFromDb(): Promise<WorldState | null> {
     try {
       const tx = db.transaction(STORE_NAME, 'readonly');
       const req = tx.objectStore(STORE_NAME).get(SAVE_KEY);
-      req.onsuccess = () => resolve((req.result as WorldState) ?? null);
+      req.onsuccess = () => resolve((req.result as VersionedWorldRecord) ?? null);
       req.onerror = () => resolve(null);
     } catch {
       resolve(null);
     }
   });
+}
+
+/**
+ * Loads the persisted world ONLY if it matches the current deployed APP_BUILD_ID.
+ * Whenever a new build is deployed, old saves are automatically wiped so the player
+ * starts cleanly on the Genesis screen with all new map/engine changes active.
+ */
+export async function loadVersionedWorld(
+  currentBuildId = APP_BUILD_ID,
+): Promise<{ world: WorldState | null; resetByUpdate: boolean; previousBuildId?: string }> {
+  const saved = await loadWorldFromDb();
+  const storedBuildId = readStoredBuildId();
+
+  if (!saved) {
+    const resetWithoutSave = Boolean(storedBuildId && storedBuildId !== currentBuildId);
+    writeStoredBuildId(currentBuildId);
+    return {
+      world: null,
+      resetByUpdate: resetWithoutSave,
+      previousBuildId: storedBuildId ?? undefined,
+    };
+  }
+
+  const savedBuildId = saved._savedBuildId ?? storedBuildId;
+  if (savedBuildId !== currentBuildId) {
+    await clearSavedWorld();
+    writeStoredBuildId(currentBuildId);
+    return {
+      world: null,
+      resetByUpdate: true,
+      previousBuildId: savedBuildId ?? 'legacy',
+    };
+  }
+
+  writeStoredBuildId(currentBuildId);
+  return { world: saved, resetByUpdate: false };
 }
 
 export async function clearSavedWorld(): Promise<void> {

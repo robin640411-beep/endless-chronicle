@@ -5,6 +5,7 @@ import { CLASS_LIST, RACE_LIST } from '../engine/racesAndClasses';
 import type { ClassId, RaceId, WeaponFamily } from '../engine/types';
 import { createNewWorld } from '../engine/worldGen';
 import { useGameStore } from '../store/gameStore';
+import { APP_BUILD_ID } from '../store/persistence';
 import { RaceCrest } from './RaceCrest';
 
 const SAMPLE_SEEDS = [
@@ -18,6 +19,8 @@ const SAMPLE_SEEDS = [
 export function GenesisScreen() {
   const startNewWorld = useGameStore((s) => s.startNewWorld);
   const importWorldJson = useGameStore((s) => s.importWorldJson);
+  const updateResetNotice = useGameStore((s) => s.updateResetNotice);
+  const dismissUpdateResetNotice = useGameStore((s) => s.dismissUpdateResetNotice);
 
   const [seed, setSeed] = useState(SAMPLE_SEEDS[0]);
   const [preHistoryYears, setPreHistoryYears] = useState<number>(200);
@@ -162,16 +165,35 @@ export function GenesisScreen() {
   return (
     <div className="h-[100dvh] w-screen overflow-y-auto bg-[#061317] px-3 sm:px-4 py-5 pb-safe">
       <div className="max-w-6xl mx-auto space-y-4">
+        {updateResetNotice && (
+          <div className="qud-panel px-4 py-3 border-lime-400/80 bg-[#0c261d]/95 flex items-center justify-between gap-3">
+            <div className="text-xs sm:text-sm font-numeric text-lime-200 flex items-center gap-2">
+              <Sparkles className="w-4 h-4 text-lime-400 shrink-0" />
+              <span>{updateResetNotice}</span>
+            </div>
+            <button
+              type="button"
+              onClick={dismissUpdateResetNotice}
+              className="px-2.5 py-1 border border-lime-400/50 text-[11px] font-numeric text-lime-300 hover:bg-lime-400/20 cursor-pointer shrink-0"
+            >
+              知道了
+            </button>
+          </div>
+        )}
+
         {/* Caves of Qud Chrome Terminal Masthead */}
         <div className="qud-panel p-4 sm:p-6 flex flex-wrap items-center justify-between gap-4 border-teal-400/50">
           <div>
             <div className="font-numeric text-[11px] tracking-[0.25em] text-lime-400 uppercase">
               ╔══ ENDLESS CHRONICLE // 鹽海青銅 × 生化異界活體神話 RPG ══╗
             </div>
-            <h1 className="font-chronicle text-3xl md:text-4xl font-black text-[#e2f0ec] mt-1 flex items-center gap-3">
+            <h1 className="font-chronicle text-3xl md:text-4xl font-black text-[#e2f0ec] mt-1 flex flex-wrap items-center gap-2.5">
               無盡編年史
               <span className="text-xs font-numeric font-normal px-2 py-0.5 bg-[#040d11] border border-fuchsia-400/50 text-fuchsia-300">
                 16×16 PIXEL ATLAS
+              </span>
+              <span className="text-[11px] font-numeric font-normal px-2 py-0.5 bg-[#040d11] border border-teal-400/50 text-teal-300">
+                BUILD {APP_BUILD_ID}
               </span>
             </h1>
             <p className="text-xs sm:text-sm text-teal-200/75 mt-1.5 max-w-2xl leading-relaxed">
