@@ -89,7 +89,23 @@ describe('End-to-End UI Flow (Genesis -> NPC -> Tavern -> Legends -> Succession)
     expect(container.textContent).toContain('住民交談');
     expect(container.textContent).toContain('古地圖');
     expect(container.textContent).toContain('英雄行囊');
-    expect(container.textContent).toContain('羅盤移動');
+    expect(container.textContent).toContain('[M] 大世界地圖');
+    expect(container.querySelector('button[aria-label="向上移動"]')).not.toBeNull();
+    expect(world.viewMode).toBe('local');
+    expect(world.localZone).not.toBeNull();
+
+    // 3b. Test 4-way Caves-of-Qud D-Pad walking inside the castle & switching to Overworld and back
+    const startY = world.localZone!.playerY;
+    const upBtn = container.querySelector('button[aria-label="向上移動"]') as HTMLButtonElement;
+    act(() => {
+      upBtn.click();
+    });
+    expect(useGameStore.getState().world!.localZone!.playerY).toBeLessThanOrEqual(startY);
+
+    clickButtonByText(container, '[M] 大世界地圖');
+    expect(useGameStore.getState().world!.viewMode).toBe('overworld');
+    clickButtonByText(container, '[Enter] 踏入此區內部');
+    expect(useGameStore.getState().world!.viewMode).toBe('local');
 
     // 4. Talk to first resident NPC & ask unknown epistemic fact!
     clickButtonByText(container, '交談 →');

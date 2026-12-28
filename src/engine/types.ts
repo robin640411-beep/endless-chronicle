@@ -431,6 +431,7 @@ export interface SiteState {
   razed?: boolean;
   underSiegeByFactionId?: string;
   capturedByFactionId?: string;
+  warScarred?: string; // Permanent war damage/ruins marker left after a war!
   artifactLooted?: boolean;
   visitCount: number;
   lastVisitedYear?: number;
@@ -456,6 +457,103 @@ export interface TileMutation {
   siteOverride?: SiteDefinition;
   chronicleIds: string[];
   scarredLabel?: string;
+  warScarred?: boolean;
+}
+
+// ==================== WALKABLE LOCAL ZONE (CAVES OF QUD 32x22) ====================
+export type ZoneTileKind =
+  | 'floor_stone'
+  | 'floor_wood'
+  | 'floor_grass'
+  | 'floor_road'
+  | 'floor_dungeon'
+  | 'floor_ash'
+  | 'floor_rift'
+  | 'wall_stone'
+  | 'wall_wood'
+  | 'wall_ruined'
+  | 'wall_chrome'
+  | 'door_closed'
+  | 'door_open'
+  | 'water'
+  | 'tree'
+  | 'crater'
+  | 'rubble'
+  | 'war_banner'
+  | 'bones'
+  | 'campfire'
+  | 'stairs_down'
+  | 'stairs_up';
+
+export type ZonePropKind =
+  | 'chest'
+  | 'lore_tablet'
+  | 'forge'
+  | 'market_stall'
+  | 'bounty_board'
+  | 'inn_bed'
+  | 'shrine_altar'
+  | 'sarcophagus'
+  | 'monument_pillar'
+  | 'trap'
+  | 'war_cache';
+
+export interface ZoneProp {
+  id: string;
+  kind: ZonePropKind;
+  x: number;
+  y: number;
+  label: string;
+  used: boolean;
+  artifactId?: string;
+  deityId?: string;
+  ancestorHeroId?: string;
+}
+
+export interface ZoneActor {
+  id: string;
+  kind: 'npc' | 'enemy' | 'companion';
+  name: string;
+  x: number;
+  y: number;
+  race?: RaceId;
+  npcId?: string;
+  companionId?: string;
+  enemyCategory?: BestiaryEntry['category'];
+  enemyTier?: 1 | 2 | 3 | 4;
+  enemyMaterial?: string;
+  beastId?: string;
+  threatId?: string;
+  warId?: string;
+  fallenHeroId?: string;
+  isBoss?: boolean;
+  homeX: number;
+  homeY: number;
+  wanderRadius: number;
+  alive: boolean;
+}
+
+export interface LocalZoneState {
+  zoneKey: string; // e.g. "0,0:d0"
+  worldHex: HexCoord;
+  title: string;
+  subtitle: string;
+  siteId?: string;
+  siteType?: SiteType;
+  depth: number; // 0 = surface/interior, 1..N = dungeon floors
+  maxDepth: number;
+  width: number;
+  height: number;
+  tiles: ZoneTileKind[]; // row-major length = width * height
+  explored: boolean[]; // local FOV memory
+  playerX: number;
+  playerY: number;
+  props: ZoneProp[];
+  actors: ZoneActor[];
+  isIndoor: boolean;
+  hasWarScars: boolean;
+  underSiege: boolean;
+  turnCount: number;
 }
 
 export interface ResolvedHexTile {
@@ -553,6 +651,7 @@ export interface CombatState {
   source: 'wilderness' | 'delve' | 'war' | 'titan' | 'nemesis' | 'ambush';
   siteId?: string;
   questId?: string;
+  zoneActorId?: string;
 }
 
 export type DelveRoomType =
@@ -700,6 +799,10 @@ export interface WorldState {
   seed: string;
   preHistoryYears: number;
   worldMode: 'adventuring' | 'succession' | 'legends';
+  viewMode: 'local' | 'overworld';
+  localZone: LocalZoneState | null;
+  clearedZoneActorIds: Record<string, boolean>;
+  usedZonePropIds: Record<string, boolean>;
   year: number;
   dayOfYear: number; // 1..360 (4 seasons x 90 days)
   totalDaysElapsed: number;

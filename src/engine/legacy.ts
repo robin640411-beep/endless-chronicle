@@ -6,6 +6,7 @@ import { CLASSES, CLASS_LIST, RACES, RACE_LIST } from './racesAndClasses';
 import { createRng } from './rng';
 import { addChronicle, pushLog, runMacroWorldTick } from './simulation';
 import { buildPersonalVow, createHero, generateHeroName, revealAround } from './worldGen';
+import { generateLocalZone } from './zoneGen';
 import type {
   ClassId,
   HeirCandidate,
@@ -322,6 +323,8 @@ export function selectHeirAndContinue(
   world.hero = newHero;
   world.succession = null;
   world.worldMode = 'adventuring';
+  world.viewMode = 'local';
+  world.localZone = generateLocalZone(world, newHero.hex, 0);
   world.discovered = revealAround(world.discovered, newHero.hex, RACES[newHero.race].visionRadius);
   if (vow.targetHex) {
     world.markedHexes[coordKey(vow.targetHex)] = `命願：${vow.targetName}`;

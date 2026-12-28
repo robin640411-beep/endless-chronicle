@@ -17,6 +17,7 @@ import { simulatePreHistory } from './prehistory';
 import { CLASSES, RACES } from './racesAndClasses';
 import { clearRegionCache, getBaseBiome, getRegionChunk } from './regions';
 import { createRng, type Rng } from './rng';
+import { generateLocalZone } from './zoneGen';
 import type {
   ClassId,
   Companion,
@@ -468,10 +469,14 @@ export function createNewWorld(opts: CreateWorldOptions): WorldState {
   const capSiteName = pre.mutations['0,0']?.siteOverride?.name ?? '初始要塞';
 
   const world: WorldState = {
-    version: 1,
+    version: 2,
     seed: cleanSeed,
     preHistoryYears: preYears,
     worldMode: 'adventuring',
+    viewMode: 'local',
+    localZone: null,
+    clearedZoneActorIds: {},
+    usedZonePropIds: {},
     year: pre.finalYear,
     dayOfYear: 1,
     totalDaysElapsed: 0,
@@ -526,6 +531,9 @@ export function createNewWorld(opts: CreateWorldOptions): WorldState {
     succession: null,
     preHistoryHighlights: pre.highlights,
   };
+
+  // Start immediately inside the walkable Capital Citadel interior!
+  world.localZone = generateLocalZone(world, startHex, 0);
 
   return world;
 }

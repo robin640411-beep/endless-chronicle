@@ -47,6 +47,7 @@ export function App() {
     return () => clearTimeout(t);
   }, [lastToast, clearToast]);
 
+  const townTabNonce = useGameStore((s) => s.townTabNonce);
   const hasUrgentPanel = Boolean(
     world?.activeCombat || world?.activeDelve || world?.activeEncounter || world?.activeNpcId,
   );
@@ -55,6 +56,12 @@ export function App() {
       setMobileTab('adventure');
     }
   }, [hasUrgentPanel]);
+
+  useEffect(() => {
+    if (townTabNonce > 0) {
+      setMobileTab('adventure');
+    }
+  }, [townTabNonce]);
 
   if (!hydrated) {
     return (

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   AlertTriangle,
   ArrowDownCircle,
@@ -62,8 +62,17 @@ export function AdventurePanel() {
   const combatAction = useGameStore((s) => s.combatAction);
   const encounterChoose = useGameStore((s) => s.encounterChoose);
 
+  const requestedTownTab = useGameStore((s) => s.requestedTownTab);
+  const townTabNonce = useGameStore((s) => s.townTabNonce);
+
   const [townTab, setTownTab] = useState<'npcs' | 'market' | 'bounties' | 'services'>('npcs');
   const [heirloomName, setHeirloomName] = useState('');
+
+  useEffect(() => {
+    if (requestedTownTab) {
+      setTownTab(requestedTownTab);
+    }
+  }, [requestedTownTab, townTabNonce]);
 
   if (!world) return null;
 

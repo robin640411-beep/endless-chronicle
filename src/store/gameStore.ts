@@ -1,11 +1,24 @@
 import { create } from 'zustand';
 import { sfx } from '../audio/sfx';
-import { spawnBiomeEnemy } from '../engine/bestiary';
+import {
+  revealBestiaryWeakness,
+  spawnBiomeEnemy,
+  spawnCorruptedHeroEnemy,
+  spawnDungeonGuardian,
+  spawnForgottenBeastEnemy,
+  spawnThreatNemesisEnemy,
+} from '../engine/bestiary';
 import { executeCombatTurn, startCombat, type CombatAction } from '../engine/combat';
 import { descendDelve, extractFromDelve, resolveDelveRoom, startDelve } from '../engine/delve';
 import { buildTileEncounter, resolveEncounterChoice } from '../engine/encounters';
 import { coordKey, hexDistance } from '../engine/hexMath';
-import { CONSUMABLES, SCROLLS, TRADE_GOODS } from '../engine/items';
+import {
+  CONSUMABLES,
+  SCROLLS,
+  TRADE_GOODS,
+  appendProvenance,
+  generateProceduralItem,
+} from '../engine/items';
 import {
   concludeHeroJourney,
   enterLegendsMode,
@@ -15,6 +28,7 @@ import {
 } from '../engine/legacy';
 import {
   ARCANE_SPELLS,
+  SPELL_LIST,
   forgeHeirloomWeapon,
   getConsumableBuyPrice,
   getConsumableSellPrice,
@@ -26,8 +40,8 @@ import {
 import { getSiteNpcs, performNpcAction, type NpcActionKind } from '../engine/npcs';
 import { RACES } from '../engine/racesAndClasses';
 import { BIOME_INFO, SITE_TYPE_LABELS } from '../engine/regions';
-import { createRng } from '../engine/rng';
-import { advanceWorldTime, generateTownBounties, pushLog } from '../engine/simulation';
+import { createRng, roll2d6 } from '../engine/rng';
+import { addChronicle, advanceWorldTime, generateTownBounties, pushLog } from '../engine/simulation';
 import type {
   ConsumableId,
   HexCoord,
@@ -38,6 +52,7 @@ import type {
   SiteDefinition,
   TradeGoodId,
   WorldState,
+  ZoneActor,
 } from '../engine/types';
 import {
   createNewWorld,
@@ -46,6 +61,7 @@ import {
   revealAround,
   type CreateWorldOptions,
 } from '../engine/worldGen';
+import { computeZoneFov, generateLocalZone, stepLocalZoneTurn } from '../engine/zoneGen';
 import { enhanceNarrativeWithAi } from '../narrative/narrativeService';
 import { buildTravelSnapshot } from '../narrative/offlineNarrator';
 import {
@@ -62,6 +78,19 @@ function cloneWorld(w: WorldState): WorldState {
   return structuredClone(w);
 }
 
+function upgradeLegacySave(w: WorldState): WorldState {
+  const copy = cloneWorld(w);
+  if (!copy.clearedZoneActorIds) copy.clearedZoneActorIds = {};
+  if (!copy.usedZonePropIds) copy.usedZonePropIds = {};
+  if (!copy.viewMode) copy.viewMode = 'local';
+  if (!copy.localZone) {
+    copy.localZone = generateLocalZone(copy, copy.hero.hex, 0);
+  }
+  return copy;
+}
+
+export type TownTabId = 'npcs' | 'market' | 'bounties' | 'services';
+
 interface GameStoreState {
   world: WorldState | null;
   hydrated: boolean;
@@ -70,7 +99,8 @@ interface GameStoreState {
   settings: NarrativeSettings;
   showSettings: boolean;
   showLegendsOverlay: boolean;
-  showGenesisModal: boolean;
+  requestedTownTab: TownTabId | null;
+  townTabNonce: number;
   lastToast: string | null;
 
   hydrate: () => Promise<void>;
@@ -82,8 +112,15 @@ interface GameStoreState {
   updateSettings: (patch: Partial<NarrativeSettings>) => void;
   clearToast: () => void;
 
-  // Core exploration
+  // Two-Scale Caves of Qud Navigation
+  stepLocal: (dx: number, dy: number) => void;
+  toggleViewMode: () => void;
+  enterCurrentZone: () => void;
+  descendLocalStairs: () => void;
+  ascendLocalStairs: () => void;
   moveToHex: (target: HexCoord) => void;
+
+  // Core Exploration
   campAndRest: () => void;
   useExploreConsumable: (id: ConsumableId) => void;
   useExploreScroll: (id: ScrollId) => void;
@@ -126,6 +163,95 @@ interface GameStoreState {
   importWorldJson: (raw: string) => boolean;
 }
 
+function launchZoneEnemyCombat(world: WorldState, actor: ZoneActor) {
+  const tile = getHexTile(world, world.hero.hex.q, world.hero.hex.r);
+  const zone = world.localZone;
+  const rng = createRng(`${world.seed}::zcombat::${actor.id}::${world.totalDaysElapsed}`);
+
+  if (actor.beastId) {
+    const beast = world.mythos.titans.find((t) => t.id === actor.beastId);
+    if (beast) {
+      const { enemy, description } = spawnForgottenBeastEnemy(world, beast, rng);
+      startCombat(world, enemy, description, 'titan', { siteId: zone?.siteId, zoneActorId: actor.id });
+      return;
+    }
+  }
+  if (actor.fallenHeroId) {
+    const fallen = world.ancestors.find((a) => a.id === actor.fallenHeroId);
+    if (fallen) {
+      const { enemy, description } = spawnCorruptedHeroEnemy(world, fallen, rng);
+      startCombat(world, enemy, description, 'nemesis', { siteId: zone?.siteId, zoneActorId: actor.id });
+      return;
+    }
+  }
+  if (actor.threatId) {
+    const threat = world.threats.find((t) => t.id === actor.threatId);
+    if (threat) {
+      const { enemy, description } = spawnThreatNemesisEnemy(world, threat, rng);
+      startCombat(world, enemy, description, 'nemesis', { siteId: zone?.siteId, zoneActorId: actor.id });
+      return;
+    }
+  }
+  if (zone && (zone.depth >= 1 || actor.enemyCategory === 'dungeon' || actor.isBoss)) {
+    const { enemy, description } = spawnDungeonGuardian(
+      world,
+      zone.siteType ?? 'catacomb',
+      Math.max(1, zone.depth),
+      tile.frontierTier,
+      rng,
+      Boolean(actor.isBoss),
+    );
+    if (actor.isBoss && tile.site?.artifactId && !world.siteStates[tile.site.id]?.artifactLooted) {
+      const art = world.artifacts[tile.site.artifactId];
+      if (art) {
+        enemy.lootItem = appendProvenance(
+          art,
+          `紀元 ${world.year} 年：由第 ${world.hero.generation} 世代「${world.hero.name}」於「${zone.title}」斬殺深層霸主奪回！`,
+        );
+      }
+    }
+    startCombat(world, enemy, description, 'delve', { siteId: zone.siteId, zoneActorId: actor.id });
+    return;
+  }
+
+  const faction = world.factions.find((f) => f.id === tile.controllingFactionId);
+  const { enemy, description } = spawnBiomeEnemy(
+    world,
+    tile.biome,
+    tile.frontierTier,
+    rng,
+    faction,
+  );
+  if (actor.warId) {
+    enemy.warId = actor.warId;
+    enemy.name = actor.name;
+  }
+  startCombat(world, enemy, description, actor.warId ? 'war' : 'wilderness', {
+    siteId: zone?.siteId,
+    zoneActorId: actor.id,
+  });
+}
+
+function addCompanionActorToLocalZone(world: WorldState, compId: string) {
+  const zone = world.localZone;
+  const comp = world.hero.companions.find((c) => c.id === compId);
+  if (!zone || !comp) return;
+  if (zone.actors.some((a) => a.companionId === compId)) return;
+  zone.actors.push({
+    id: `actor_comp_${comp.id}`,
+    kind: 'companion',
+    name: comp.name,
+    x: Math.max(1, zone.playerX - 1),
+    y: zone.playerY,
+    race: comp.race,
+    companionId: comp.id,
+    homeX: zone.playerX,
+    homeY: zone.playerY,
+    wanderRadius: 0,
+    alive: true,
+  });
+}
+
 export const useGameStore = create<GameStoreState>((set, get) => {
   const commit = (next: WorldState, toast?: string) => {
     set({
@@ -143,18 +269,20 @@ export const useGameStore = create<GameStoreState>((set, get) => {
     settings: loadSettings(),
     showSettings: false,
     showLegendsOverlay: false,
-    showGenesisModal: false,
+    requestedTownTab: null,
+    townTabNonce: 0,
     lastToast: null,
 
     hydrate: async () => {
       const settings = loadSettings();
       sfx.enabled = settings.soundEnabled;
       const saved = await loadWorldFromDb();
+      const upgraded = saved ? upgradeLegacySave(saved) : null;
       set({
-        world: saved,
+        world: upgraded,
         settings,
         hydrated: true,
-        cameraTarget: saved ? { ...saved.hero.hex } : null,
+        cameraTarget: upgraded ? { ...upgraded.hero.hex } : null,
       });
     },
 
@@ -163,11 +291,10 @@ export const useGameStore = create<GameStoreState>((set, get) => {
       sfx.toll();
       set({
         world: next,
-        showGenesisModal: false,
         showLegendsOverlay: false,
         cameraTarget: { ...next.hero.hex },
         cameraRequestNonce: get().cameraRequestNonce + 1,
-        lastToast: `創世完成！歡迎踏入「${next.mythos.worldName}」`,
+        lastToast: `創世完成！你正身處「${next.localZone?.title ?? next.mythos.worldName}」內部！`,
       });
       saveWorldToDb(next).catch(() => {});
     },
@@ -178,6 +305,12 @@ export const useGameStore = create<GameStoreState>((set, get) => {
     },
 
     focusCameraOn: (hex) => {
+      const current = get().world;
+      if (current && current.viewMode === 'local') {
+        const next = cloneWorld(current);
+        next.viewMode = 'overworld';
+        commit(next, `已切至大世界定位 [${hex.q}, ${hex.r}]`);
+      }
       set({
         cameraTarget: { ...hex },
         cameraRequestNonce: get().cameraRequestNonce + 1,
@@ -196,6 +329,386 @@ export const useGameStore = create<GameStoreState>((set, get) => {
 
     clearToast: () => set({ lastToast: null }),
 
+    // ==================== LOCAL WALKABLE ZONE MOVEMENT ====================
+    stepLocal: (dx, dy) => {
+      const current = get().world;
+      if (!current || current.worldMode !== 'adventuring') return;
+      if (current.activeCombat || current.activeDelve || current.activeEncounter) return;
+
+      // If currently viewing Overworld, 4-way movement moves 1 square on the Overworld!
+      if (current.viewMode === 'overworld') {
+        get().moveToHex({ q: current.hero.hex.q + dx, r: current.hero.hex.r + dy });
+        return;
+      }
+
+      const world = cloneWorld(current);
+      if (!world.localZone) {
+        world.localZone = generateLocalZone(world, world.hero.hex, 0);
+      }
+      world.activeNpcId = null;
+
+      const out = stepLocalZoneTurn(world, dx, dy);
+
+      // 1. Crossed outdoor zone border -> seamlessly walk into adjacent square world zone!
+      if (out.crossedEdge) {
+        const delta: Record<'n' | 's' | 'e' | 'w', HexCoord> = {
+          n: { q: 0, r: -1 },
+          s: { q: 0, r: 1 },
+          e: { q: 1, r: 0 },
+          w: { q: -1, r: 0 },
+        };
+        const opp: Record<'n' | 's' | 'e' | 'w', 'n' | 's' | 'e' | 'w'> = {
+          n: 's',
+          s: 'n',
+          e: 'w',
+          w: 'e',
+        };
+        const d = delta[out.crossedEdge];
+        const nextHex = { q: world.hero.hex.q + d.q, r: world.hero.hex.r + d.r };
+        world.hero.hex = nextHex;
+        const tile = getHexTile(world, nextHex.q, nextHex.r);
+        world.discovered = revealAround(
+          world.discovered,
+          nextHex,
+          RACES[world.hero.race].visionRadius,
+        );
+
+        const travelDays = tile.isRoad ? 1 : BIOME_INFO[tile.biome].travelDays;
+        const tick = advanceWorldTime(world, travelDays, true);
+        for (const n of tick.worldNews) {
+          pushLog(world, '世界動態', n, 'lore');
+        }
+        if (tick.diedOfOldAge) {
+          sfx.toll();
+          concludeHeroJourney(world, 'aged', `享年 ${world.hero.age} 歲，於漫長旅途中壽終正寢`);
+          commit(world, '英雄壽終正寢，進入世代交接。');
+          return;
+        }
+        if (tick.diedOfStarvation) {
+          sfx.toll();
+          concludeHeroJourney(world, 'fallen', '於荒野斷糧飢餓而死');
+          commit(world, '斷糧倒臥荒野，進入世代交接。');
+          return;
+        }
+        if (tick.diedOfCorruption) {
+          sfx.toll();
+          concludeHeroJourney(world, 'corrupted');
+          commit(world, '深淵腐化破百！你化為後世的墮落魔頭……');
+          return;
+        }
+
+        // Complete scouting/favor quests upon entering target zone
+        for (const q of world.quests) {
+          if (
+            !q.completed &&
+            (q.kind === 'scout_frontier' || q.kind === 'personal_favor') &&
+            hexDistance(q.targetHex, nextHex) <= 1
+          ) {
+            q.completed = true;
+            world.hero.gold += q.rewardGold;
+            world.hero.reputation.renown += q.rewardRenown;
+            pushLog(world, `委託達成：${q.title}`, `完成勘查並獲得 ${q.rewardGold} 金幣與 ${q.rewardRenown} 名望！`, 'legacy');
+          }
+        }
+
+        world.localZone = generateLocalZone(world, nextHex, 0, opp[out.crossedEdge]);
+        const snap = buildTravelSnapshot(world, tile);
+        pushLog(world, snap.baseHeadline, snap.baseProse, tile.site ? 'lore' : 'info');
+        sfx.discover();
+        commit(world, `跨入區域：${world.localZone.title}`);
+        set({ cameraTarget: { ...nextHex }, cameraRequestNonce: get().cameraRequestNonce + 1 });
+        return;
+      }
+
+      // 2. Opened closed door
+      if (out.openedDoor) {
+        sfx.step();
+        commit(world, '推開了門扉。');
+        return;
+      }
+
+      // 3. Bumped into a wandering Named NPC -> Open 5-action NPC Chat!
+      if (out.bumpedNpcId) {
+        world.activeNpcId = out.bumpedNpcId;
+        sfx.discover();
+        commit(world);
+        return;
+      }
+
+      // 4. Bumped into an Enemy (or ambushed by patrolling enemy) -> Enter Tactical Combat Screen!
+      if (out.bumpedEnemy) {
+        launchZoneEnemyCombat(world, out.bumpedEnemy);
+        sfx.hit();
+        commit(world, `遭遇「${out.bumpedEnemy.name}」，切入戰術戰鬥畫面！`);
+        return;
+      }
+
+      // 5. Bumped into an interactive Prop (Chest, War Cache, Tablet, Trap, Forge, Market, Bounty, Inn, Shrine, Sarcophagus!)
+      if (out.bumpedProp) {
+        const prop = out.bumpedProp;
+        const rng = createRng(`${world.seed}::prop::${prop.id}::${world.totalDaysElapsed}`);
+
+        if (prop.kind === 'forge') {
+          set({ requestedTownTab: 'services', townTabNonce: get().townTabNonce + 1 });
+          commit(world, '走近主城鍛爐（已於右側開啟工坊鍛造介面）！');
+          return;
+        }
+        if (prop.kind === 'market_stall') {
+          set({ requestedTownTab: 'market', townTabNonce: get().townTabNonce + 1 });
+          commit(world, '走近市集貨攤（已於右側開啟戰時貿易市集）！');
+          return;
+        }
+        if (prop.kind === 'bounty_board') {
+          set({ requestedTownTab: 'bounties', townTabNonce: get().townTabNonce + 1 });
+          commit(world, '檢視懸賞公告欄（已於右側開啟懸賞與招募）！');
+          return;
+        }
+        if (prop.kind === 'inn_bed') {
+          set({ requestedTownTab: 'services', townTabNonce: get().townTabNonce + 1 });
+          commit(world, '走近旅店休整處（已於右側開啟旅店療傷）！');
+          return;
+        }
+        if (prop.kind === 'shrine_altar' || prop.kind === 'sarcophagus' || prop.kind === 'monument_pillar') {
+          const tile = getHexTile(world, world.hero.hex.q, world.hero.hex.r);
+          const enc = buildTileEncounter(world, tile);
+          if (enc) {
+            world.activeEncounter = enc;
+            sfx.discover();
+            commit(world);
+            return;
+          }
+        }
+        if (prop.kind === 'chest' || prop.kind === 'war_cache') {
+          prop.used = true;
+          world.usedZonePropIds[prop.id] = true;
+          const lootScale = RACES[world.hero.race].lootBonus * world.era.lootMod;
+          const gold = Math.round((24 + (world.localZone.depth + 1) * 14) * lootScale);
+          world.hero.gold += gold;
+
+          if (prop.artifactId && world.artifacts[prop.artifactId]) {
+            const art = appendProvenance(
+              world.artifacts[prop.artifactId],
+              `紀元 ${world.year} 年：由第 ${world.hero.generation} 世代「${world.hero.name}」自「${world.localZone.title}」秘寶箱親手尋獲！`,
+            );
+            world.artifacts[prop.artifactId] = art;
+            world.hero.inventory.push(art);
+            if (world.localZone.siteId) {
+              world.siteStates[world.localZone.siteId] = {
+                ...(world.siteStates[world.localZone.siteId] ?? { siteId: world.localZone.siteId, visitCount: 1 }),
+                artifactLooted: true,
+                cleared: true,
+              };
+            }
+            if (world.hero.personalVow.kind === 'recover_artifact' && world.hero.personalVow.targetId === art.id) {
+              world.hero.personalVow.completed = true;
+              world.hero.reputation.renown += 35;
+              world.hero.reputation.honor += 15;
+            }
+            const msg = `開啟秘寶箱！你尋獲失落百年的創世聖物【${art.name}】與 ${gold} 金幣！`;
+            pushLog(world, `尋獲創世聖物：【${art.name}】`, msg, 'legacy');
+            addChronicle(world, {
+              category: 'artifact',
+              title: `聖物重現：${world.hero.name}尋獲【${art.name}】`,
+              summary: msg,
+              hex: world.hero.hex,
+              heroId: world.hero.id,
+            });
+            sfx.toll();
+            commit(world, msg);
+            return;
+          }
+
+          if (prop.kind === 'war_cache') {
+            world.hero.tradeGoods.war_provisions += 1;
+            world.hero.consumables.bandage += 1;
+            const item = rng.chance(0.55)
+              ? generateProceduralItem(rng, 2, world.year, '戰場遺留軍械')
+              : null;
+            if (item) world.hero.inventory.push(item);
+            const msg = `翻找戰後軍資箱：取得 ${gold} 金幣、1 箱軍糧械具、1 捲繃帶${item ? `與【${item.name}】` : ''}！`;
+            pushLog(world, '戰後遺跡拾荒', msg, 'lore');
+            sfx.coin();
+            commit(world, msg);
+            return;
+          }
+
+          const item = generateProceduralItem(rng, Math.max(1, world.localZone.depth + 1), world.year, `${world.localZone.title}遺藏`);
+          world.hero.inventory.push(item);
+          if (world.localZone.siteType === 'abandoned_mine') {
+            world.hero.tradeGoods.mithril_ore += 1;
+          } else {
+            world.hero.tradeGoods.ancient_relic += 1;
+          }
+          const msg = `打開「${prop.label}」：獲得 ${gold} 金幣、裝備【${item.name}】與 1 份珍稀古物素材！`;
+          pushLog(world, `開啟寶箱：${prop.label}`, msg, 'lore');
+          sfx.coin();
+          commit(world, msg);
+          return;
+        }
+        if (prop.kind === 'lore_tablet') {
+          prop.used = true;
+          world.usedZonePropIds[prop.id] = true;
+          const roll = roll2d6(rng);
+          const total = roll.total + Math.floor(world.hero.stats.arcana / 2) + (world.hero.classId === 'arcanist' ? 2 : 0);
+          const rewards: string[] = [];
+          const xpGain = 16 + world.localZone.depth * 6;
+          world.hero.xp += xpGain;
+          rewards.push(`經驗 +${xpGain}`);
+
+          const unknownBeast = Object.values(world.bestiary).find((b) => b.weakness && !b.weaknessKnown);
+          if (unknownBeast && total >= 7) {
+            revealBestiaryWeakness(world, unknownBeast.id);
+            rewards.push(`怪物圖鑑解鎖「${unknownBeast.name}」弱點！`);
+          }
+          const unlearned = SPELL_LIST.filter((s) => !world.hero.knownSpells.includes(s.id));
+          if (unlearned.length > 0 && total >= 9) {
+            const sp = rng.pick(unlearned);
+            world.hero.knownSpells.push(sp.id);
+            rewards.push(`領悟禁咒【${sp.name}】`);
+          }
+          const msg = `解讀遠古石碑 (2d6+秘識=${total})：${rewards.join('；')}。`;
+          pushLog(world, '解讀遠古歷史石碑', msg, 'lore');
+          sfx.dice();
+          commit(world, msg);
+          return;
+        }
+        if (prop.kind === 'trap') {
+          prop.used = true;
+          world.usedZonePropIds[prop.id] = true;
+          const roll = roll2d6(rng);
+          const total = roll.total + Math.floor(world.hero.stats.agility / 2) + (world.hero.classId === 'delver' ? 2 : 0);
+          if (total >= 8) {
+            world.hero.gold += 18;
+            const msg = `成功拆解機關 (${total})！從暗格取出 18 金幣。`;
+            pushLog(world, '拆解地下城機關', msg, 'info');
+            sfx.dice();
+            commit(world, msg);
+          } else {
+            const dmg = 6 + world.localZone.depth * 2;
+            world.hero.hp = Math.max(1, world.hero.hp - dmg);
+            if (!RACES[world.hero.race].immuneBleedPoison) {
+              world.hero.bleeding = (world.hero.bleeding ?? 0) + 2;
+            }
+            const msg = `觸發古老機關 (${total})！遭受 ${dmg} 點傷害！`;
+            pushLog(world, '誤觸機關', msg, 'danger');
+            sfx.hit();
+            commit(world, msg);
+          }
+          return;
+        }
+      }
+
+      if (out.moved) {
+        sfx.step();
+        const hint =
+          out.steppedStairs === 'down'
+            ? '腳下是通往更深一層的階梯 [>]，點擊下方「下潛階梯」或按 Enter 深入！'
+            : out.steppedStairs === 'up'
+              ? '腳下是向上返程階梯 [<]，點擊下方「返回上層」或按 Enter 離開！'
+              : undefined;
+        commit(world, hint);
+      }
+    },
+
+    toggleViewMode: () => {
+      const current = get().world;
+      if (!current || current.worldMode !== 'adventuring') return;
+      if (current.activeCombat || current.activeDelve || current.activeEncounter) return;
+      const world = cloneWorld(current);
+      if (world.viewMode === 'local') {
+        if (world.localZone && world.localZone.depth >= 1) {
+          set({ lastToast: '身處地下城深層時無法直接飛出大世界！請先沿樓梯 [<] 回到地面。' });
+          return;
+        }
+        world.viewMode = 'overworld';
+        world.activeNpcId = null;
+        sfx.discover();
+        commit(world, '已拉遠至無限大世界方格地圖（按 [M] 或「踏入此區」隨時走進建築內部）。');
+        set({ cameraTarget: { ...world.hero.hex }, cameraRequestNonce: get().cameraRequestNonce + 1 });
+      } else {
+        world.viewMode = 'local';
+        world.localZone = generateLocalZone(world, world.hero.hex, 0);
+        sfx.discover();
+        commit(world, `踏入「${world.localZone.title}」內部！`);
+      }
+    },
+
+    enterCurrentZone: () => {
+      const current = get().world;
+      if (!current || current.worldMode !== 'adventuring') return;
+      const world = cloneWorld(current);
+      world.viewMode = 'local';
+      world.localZone = generateLocalZone(world, world.hero.hex, 0);
+      sfx.discover();
+      commit(world, `踏入「${world.localZone.title}」內部！`);
+    },
+
+    descendLocalStairs: () => {
+      const current = get().world;
+      if (!current || !current.localZone || current.viewMode !== 'local') return;
+      const world = cloneWorld(current);
+      const z = world.localZone!;
+      const nextDepth = z.depth + 1;
+      const maxD = Math.max(2, z.maxDepth || 3);
+      if (nextDepth > maxD) {
+        set({ lastToast: '已抵達最深層！' });
+        return;
+      }
+
+      let torchNote = '';
+      if (world.hero.consumables.torch > 0) {
+        world.hero.consumables.torch -= 1;
+        torchNote = `（點燃 1 支火把，剩餘 ${world.hero.consumables.torch} 支）`;
+      } else {
+        torchNote = '（沒有火把！地底視野大幅縮減！）';
+      }
+
+      world.localZone = generateLocalZone(world, z.worldHex, nextDepth);
+      pushLog(world, `深入地底：${world.localZone.title}`, `踏下潮濕石階深入第 ${nextDepth} 層${torchNote}。`, 'lore');
+      sfx.step();
+      commit(world, `抵達第 ${nextDepth} 層${torchNote}`);
+    },
+
+    ascendLocalStairs: () => {
+      const current = get().world;
+      if (!current || !current.localZone || current.viewMode !== 'local') return;
+      const world = cloneWorld(current);
+      const z = world.localZone!;
+      if (z.depth <= 0) {
+        get().toggleViewMode();
+        return;
+      }
+      const prevDepth = z.depth - 1;
+      // Complete delve quests if returning from depth >= 2!
+      if (z.depth >= 2) {
+        for (const q of world.quests) {
+          if (
+            !q.completed &&
+            q.kind === 'delve_relic' &&
+            q.targetHex.q === z.worldHex.q &&
+            q.targetHex.r === z.worldHex.r
+          ) {
+            q.completed = true;
+            world.hero.gold += q.rewardGold;
+            world.hero.reputation.renown += q.rewardRenown;
+            pushLog(world, `委託達成：${q.title}`, `成功深入並生還返回，獲得 ${q.rewardGold} 金幣與 ${q.rewardRenown} 名望！`, 'legacy');
+          }
+        }
+        if (prevDepth === 0 && z.siteId) {
+          world.hero.dungeonsCleared += 1;
+          world.siteStates[z.siteId] = {
+            ...(world.siteStates[z.siteId] ?? { siteId: z.siteId, visitCount: 0 }),
+            visitCount: (world.siteStates[z.siteId]?.visitCount ?? 0) + 1,
+            cleared: true,
+          };
+        }
+      }
+      world.localZone = generateLocalZone(world, z.worldHex, prevDepth);
+      sfx.discover();
+      commit(world, prevDepth === 0 ? `平安重返地面：「${world.localZone.title}」` : `返回地下第 ${prevDepth} 層`);
+    },
+
+    // ==================== OVERWORLD SQUARE MOVEMENT ====================
     moveToHex: (target) => {
       const current = get().world;
       if (!current || current.worldMode !== 'adventuring') return;
@@ -215,7 +728,6 @@ export const useGameStore = create<GameStoreState>((set, get) => {
         RACES[world.hero.race].visionRadius,
       );
 
-      // Complete scouting quests if arrived
       for (const q of world.quests) {
         if (
           !q.completed &&
@@ -254,46 +766,13 @@ export const useGameStore = create<GameStoreState>((set, get) => {
       }
 
       sfx.step();
+      world.localZone = generateLocalZone(world, target, 0);
       const snapshot = buildTravelSnapshot(world, tile);
       const logId = pushLog(world, snapshot.baseHeadline, snapshot.baseProse, tile.site ? 'lore' : 'info');
-
-      // Check immediate encounter or wilderness ambush (not on safe settlements!)
-      const isSettlement = tile.site && SITE_TYPE_LABELS[tile.site.type].category === 'settlement';
-      if (!isSettlement) {
-        const rng = createRng(`${world.seed}::step::${tile.key}::${world.totalDaysElapsed}`);
-        if (tile.activeWar || tile.activeThreat || tile.site?.type === 'titan_lair' || tile.site?.type === 'corrupted_citadel') {
-          const enc = buildTileEncounter(world, tile);
-          if (enc) {
-            world.activeEncounter = enc;
-            sfx.discover();
-          }
-        } else if (!tile.site) {
-          const ambushChance = tile.isRoad ? 0.14 : 0.24 + biome.dangerBase * 0.03;
-          if (rng.chance(ambushChance)) {
-            const faction = world.factions.find((f) => f.id === tile.controllingFactionId);
-            const { enemy, description } = spawnBiomeEnemy(
-              world,
-              tile.biome,
-              tile.frontierTier,
-              rng,
-              faction,
-            );
-            startCombat(world, enemy, description, 'wilderness');
-            sfx.hit();
-          } else if (rng.chance(0.16)) {
-            const enc = buildTileEncounter(world, tile);
-            if (enc) {
-              world.activeEncounter = enc;
-              sfx.discover();
-            }
-          }
-        }
-      }
 
       commit(world);
       set({ cameraTarget: { ...target }, cameraRequestNonce: get().cameraRequestNonce + 1 });
 
-      // Optional async Gemini AI narrative upgrade (non-blocking!)
       const settings = get().settings;
       if (settings.mode === 'ai') {
         enhanceNarrativeWithAi(snapshot, settings).then((res) => {
@@ -330,7 +809,6 @@ export const useGameStore = create<GameStoreState>((set, get) => {
         const heal = raceDef.id === 'lizardfolk' ? 18 : 12;
         hero.hp = Math.min(hero.maxHp, hero.hp + heal);
       } else {
-        // Hollowforged cannot heal HP with rations, only stamina & slight meditation
         hero.stamina = hero.maxStamina;
       }
 
@@ -353,7 +831,7 @@ export const useGameStore = create<GameStoreState>((set, get) => {
       const msg = raceDef.needsArcaneRepair
         ? '不眠鑄骸無法藉乾糧自癒（請使用「淨化藥劑」或造訪「神壇」修補石骸）；耐力已回滿。'
         : `消耗 1 份乾糧紮營休整 2 日：回復生命與耐力${hero.classId === 'templar' ? '，聖殿苦行額外淨化 6 點腐化' : ''}。`;
-      pushLog(world, '荒野紮營休整', msg, 'info');
+      pushLog(world, '紮營休整', msg, 'info');
       sfx.discover();
       commit(world, msg);
     },
@@ -402,16 +880,21 @@ export const useGameStore = create<GameStoreState>((set, get) => {
       if (id === 'scrying_scroll') {
         hero.scrolls.scrying_scroll -= 1;
         world.discovered = revealAround(world.discovered, hero.hex, 4);
-        pushLog(world, '展開星圖探視卷軸', '星光驅散了周圍半徑 4 格的所有戰爭迷霧！', 'lore');
+        if (world.localZone) {
+          world.localZone.explored = world.localZone.explored.map(() => true);
+        }
+        pushLog(world, '展開星圖探視卷軸', '星光驅散了整個區域與周圍 4 格大世界的戰爭迷霧！', 'lore');
         sfx.discover();
-        commit(world, '星圖卷軸揭露周圍 4 格迷霧！');
+        commit(world, '星圖卷軸照亮全區域與周圍大世界！');
       } else if (id === 'recall_scroll') {
         hero.scrolls.recall_scroll -= 1;
         hero.hex = { q: 0, r: 0 };
         world.discovered = revealAround(world.discovered, hero.hex, RACES[hero.race].visionRadius);
-        pushLog(world, '施展歸途空間卷軸', '空間折疊將你瞬間傳送回核心首都 (0, 0)！', 'lore');
+        world.localZone = generateLocalZone(world, { q: 0, r: 0 }, 0);
+        world.viewMode = 'local';
+        pushLog(world, '施展歸途空間卷軸', '空間折疊將你瞬間傳送回核心首都城堡內部！', 'lore');
         sfx.discover();
-        commit(world, '瞬間傳送回核心古都！');
+        commit(world, '瞬間傳送回核心城堡內部！');
         set({ cameraTarget: { q: 0, r: 0 }, cameraRequestNonce: get().cameraRequestNonce + 1 });
       }
     },
@@ -430,7 +913,10 @@ export const useGameStore = create<GameStoreState>((set, get) => {
       const cCost = getEffectiveSpellCorruption(world.hero, world, spell.corruptionCost);
       world.hero.corruption = Math.min(100, world.hero.corruption + cCost);
       world.discovered = revealAround(world.discovered, world.hero.hex, 3);
-      pushLog(world, '詠唱【星界窺視】', `透視周圍半徑 3 格迷霧（深淵腐化 +${cCost}）。`, 'lore');
+      if (world.localZone) {
+        world.localZone.explored = world.localZone.explored.map(() => true);
+      }
+      pushLog(world, '詠唱【星界窺視】', `透視全區域建築與周圍大世界迷霧（深淵腐化 +${cCost}）。`, 'lore');
       if (world.hero.corruption >= 100) {
         concludeHeroJourney(world, 'corrupted');
       }
@@ -476,6 +962,9 @@ export const useGameStore = create<GameStoreState>((set, get) => {
       if (!current) return;
       const world = cloneWorld(current);
       world.hero.companions = world.hero.companions.filter((c) => c.id !== compId);
+      if (world.localZone) {
+        world.localZone.actors = world.localZone.actors.filter((a) => a.companionId !== compId);
+      }
       commit(world, '已遣散隨從。');
     },
 
@@ -483,13 +972,22 @@ export const useGameStore = create<GameStoreState>((set, get) => {
       const current = get().world;
       if (!current || current.activeCombat || current.activeDelve || current.activeEncounter) return;
       const world = cloneWorld(current);
+      if (world.viewMode === 'overworld') {
+        world.viewMode = 'local';
+        world.localZone = generateLocalZone(world, world.hero.hex, 0);
+        sfx.discover();
+        commit(world, `已進入「${world.localZone.title}」內部！`);
+        return;
+      }
+
       const tile = getHexTile(world, world.hero.hex.q, world.hero.hex.r);
       const site = tile.site;
-
       if (site && SITE_TYPE_LABELS[site.type].category === 'dungeon') {
-        startDelve(world, site);
+        // Descend directly into playable dungeon Floor 1!
+        world.localZone = generateLocalZone(world, world.hero.hex, 1);
+        if (world.hero.consumables.torch > 0) world.hero.consumables.torch -= 1;
         sfx.discover();
-        commit(world);
+        commit(world, `已踏入「${site.name}」地下第 1 層！`);
         return;
       }
 
@@ -527,7 +1025,12 @@ export const useGameStore = create<GameStoreState>((set, get) => {
       const npc = npcs.find((n) => n.id === npcId) ?? world.notableNpcs[npcId];
       if (!npc) return;
 
+      const prevCompCount = world.hero.companions.length;
       const res = performNpcAction(world, npc, action);
+      if (world.hero.companions.length > prevCompCount) {
+        const newest = world.hero.companions[world.hero.companions.length - 1];
+        addCompanionActorToLocalZone(world, newest.id);
+      }
       if (res.rollSummary) sfx.dice();
       else sfx.discover();
       const logId = pushLog(
@@ -539,7 +1042,6 @@ export const useGameStore = create<GameStoreState>((set, get) => {
       );
       commit(world, res.headline);
 
-      // Optional Gemini AI flavor polish for NPC dialogue
       const settings = get().settings;
       if (settings.mode === 'ai' && res.revealedFact) {
         enhanceNarrativeWithAi(
@@ -591,6 +1093,9 @@ export const useGameStore = create<GameStoreState>((set, get) => {
       }
       world.hero.gold -= price;
       world.hero.consumables[id] = (world.hero.consumables[id] ?? 0) + 1;
+      if (id === 'torch' && world.localZone) {
+        world.localZone.explored = computeZoneFov(world.localZone, world.hero.consumables.torch);
+      }
       sfx.coin();
       commit(world, `購入「${CONSUMABLES[id].name}」(-${price} 金)`);
     },
@@ -727,14 +1232,15 @@ export const useGameStore = create<GameStoreState>((set, get) => {
       world.hero.gold -= comp.hireCost;
       comp.upkeepPaidDay = world.totalDaysElapsed;
       world.hero.companions.push(comp);
+      addCompanionActorToLocalZone(world, comp.id);
       pushLog(
         world,
         `酒館招募隨從：${comp.name}`,
-        `花費 ${comp.hireCost} 金幣招募${RACES[comp.race].name}${comp.roleLabel}「${comp.name}」（忠誠 ${comp.loyalty}，特質：${comp.trait}）。`,
+        `花費 ${comp.hireCost} 金幣招募${RACES[comp.race].name}${comp.roleLabel}「${comp.name}」——他現在已跟隨在你身旁移動！`,
         'npc',
       );
       sfx.coin();
-      commit(world, `隨從「${comp.name}」加入冒險！`);
+      commit(world, `隨從「${comp.name}」加入並開始跟隨你移動！`);
     },
 
     acceptTownBounty: (quest) => {
@@ -749,7 +1255,7 @@ export const useGameStore = create<GameStoreState>((set, get) => {
       world.markedHexes[coordKey(quest.targetHex)] = `委託：${quest.targetName}`;
       pushLog(world, `接取懸賞：${quest.title}`, quest.description, 'lore');
       sfx.discover();
-      commit(world, `已接取「${quest.title}」並標記地圖座標！`);
+      commit(world, `已接取「${quest.title}」並標記大世界座標！`);
     },
 
     forgeHeirloomAtCitadel: (site, customName) => {
@@ -783,7 +1289,7 @@ export const useGameStore = create<GameStoreState>((set, get) => {
       world.discovered = revealAround(world.discovered, site.hex, 5);
       pushLog(world, '購入邊境斥候星圖', `斥候替你標繪了「${site.name}」周圍半徑 5 格的完整地形與據點！`, 'lore');
       sfx.discover();
-      commit(world, '已揭露周圍 5 格戰爭迷霧！');
+      commit(world, '已揭露大世界周圍 5 格戰爭迷霧！');
     },
 
     delveAction: (action) => {
@@ -921,9 +1427,10 @@ export const useGameStore = create<GameStoreState>((set, get) => {
         set({ lastToast: '存檔格式無效，請確認為《無盡編年史》匯出的 JSON。' });
         return false;
       }
-      commit(parsed, `已載入世界「${parsed.mythos.worldName}」（紀元 ${parsed.year} 年）！`);
+      const upgraded = upgradeLegacySave(parsed);
+      commit(upgraded, `已載入世界「${upgraded.mythos.worldName}」（紀元 ${upgraded.year} 年）！`);
       set({
-        cameraTarget: { ...parsed.hero.hex },
+        cameraTarget: { ...upgraded.hero.hex },
         cameraRequestNonce: get().cameraRequestNonce + 1,
         showSettings: false,
       });
@@ -932,4 +1439,4 @@ export const useGameStore = create<GameStoreState>((set, get) => {
   };
 });
 
-export { generateTownBounties };
+export { generateTownBounties, startDelve };

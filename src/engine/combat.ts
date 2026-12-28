@@ -49,7 +49,7 @@ export function startCombat(
   enemy: EnemyInstance,
   description: string,
   source: CombatState['source'],
-  meta?: { siteId?: string; questId?: string },
+  meta?: { siteId?: string; questId?: string; zoneActorId?: string },
 ): CombatState {
   registerBestiaryEntry(world, enemy, description);
 
@@ -80,6 +80,7 @@ export function startCombat(
     source,
     siteId: meta?.siteId,
     questId: meta?.questId,
+    zoneActorId: meta?.zoneActorId,
   };
   world.activeCombat = combat;
   return combat;
@@ -771,6 +772,22 @@ function handleCombatVictory(world: WorldState, roundLog: string[]): CombatTurnO
 
   const summary = `擊敗【${enemy.name}】！${extras.join('・')}。`;
   pushLog(world, `凱旋：擊倒「${enemy.name}」`, summary, 'combat');
+
+  // Remove defeated monster from the walkable Local Zone & leave battlefield bones behind!
+  if (combat.zoneActorId) {
+    world.clearedZoneActorIds[combat.zoneActorId] = true;
+    if (world.localZone) {
+      const actor = world.localZone.actors.find((a) => a.id === combat.zoneActorId);
+      if (actor) {
+        const idx = actor.y * world.localZone.width + actor.x;
+        if (world.localZone.tiles[idx] !== 'stairs_down' && world.localZone.tiles[idx] !== 'stairs_up') {
+          world.localZone.tiles[idx] = 'bones';
+        }
+        world.localZone.actors = world.localZone.actors.filter((a) => a.id !== combat.zoneActorId);
+      }
+    }
+  }
+
   world.activeCombat = null;
 
   return { ended: true, result: 'victory', summary };

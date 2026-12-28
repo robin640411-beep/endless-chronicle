@@ -1,0 +1,243 @@
+import { describe, expect, it } from 'vitest';
+import { spawnBiomeEnemy } from '../bestiary';
+import { executeCombatTurn, startCombat } from '../combat';
+import { WEAPON_SKILLS } from '../items';
+import { createRng } from '../rng';
+import { advanceWorldTime } from '../simulation';
+import { createNewWorld, getHexTile } from '../worldGen';
+import { generateLocalZone, stepLocalZoneTurn, tileIndex, ZONE_H, ZONE_W } from '../zoneGen';
+
+describe('Caves of Qud 4-Way Walkable Zones, Wandering NPCs, War Ruins & Bump-to-Combat', () => {
+  it('spawns a new world directly inside the walkable Capital Citadel with buildings, props, stairs and wandering NPCs', () => {
+    const world = createNewWorld({
+      seed: 'qud-citadel-seed',
+      heroName: '阿爾文',
+      race: 'human',
+      classId: 'vanguard',
+      weaponFamily: 'sword',
+    });
+
+    expect(world.viewMode).toBe('local');
+    expect(world.localZone).not.toBeNull();
+
+    const zone = world.localZone!;
+    expect(zone.width).toBe(ZONE_W);
+    expect(zone.height).toBe(ZONE_H);
+    expect(zone.depth).toBe(0);
+    expect(zone.tiles.includes('wall_stone')).toBe(true);
+    expect(zone.tiles.includes('door_closed')).toBe(true);
+    expect(zone.tiles.includes('stairs_down')).toBe(true);
+
+    const propKinds = new Set(zone.props.map((p) => p.kind));
+    expect(propKinds.has('forge')).toBe(true);
+    expect(propKinds.has('market_stall')).toBe(true);
+    expect(propKinds.has('bounty_board')).toBe(true);
+    expect(propKinds.has('inn_bed')).toBe(true);
+
+    const npcs = zone.actors.filter((a) => a.kind === 'npc' && a.alive);
+    expect(npcs.length).toBeGreaterThanOrEqual(2);
+  });
+
+  it('supports 4-way walking, door opening, companion following, and wandering NPC movement over turns', () => {
+    const world = createNewWorld({
+      seed: 'qud-walk-seed',
+      heroName: '凱爾',
+      race: 'dwarf',
+      classId: 'sellsword',
+      weaponFamily: 'axe',
+    });
+
+    const zone = world.localZone!;
+    zone.actors.push({
+      id: 'actor_comp_test',
+      kind: 'companion',
+      name: '鐵拳布蘭',
+      x: zone.playerX,
+      y: zone.playerY + 1,
+      race: 'dwarf',
+      companionId: 'comp_test',
+      homeX: zone.playerX,
+      homeY: zone.playerY + 1,
+      wanderRadius: 0,
+      alive: true,
+    });
+
+    const npcInitial = new Map(
+      zone.actors.filter((a) => a.kind === 'npc').map((a) => [a.id, `${a.x},${a.y}`]),
+    );
+
+    const px = zone.playerX;
+    const py = zone.playerY;
+    zone.tiles[tileIndex(px, py - 1)] = 'door_closed';
+    zone.tiles[tileIndex(px, py - 2)] = 'floor_stone';
+    zone.tiles[tileIndex(px, py - 3)] = 'floor_stone';
+
+    // Bump door -> opens without advancing position
+    const doorRes = stepLocalZoneTurn(world, 0, -1);
+    expect(doorRes.openedDoor).toBe(true);
+    expect(zone.tiles[tileIndex(px, py - 1)]).toBe('door_open');
+    expect(zone.playerY).toBe(py);
+
+    // Step north through opened door -> player advances & companion trails behind
+    const stepRes = stepLocalZoneTurn(world, 0, -1);
+    expect(stepRes.moved).toBe(true);
+    expect(zone.playerY).toBe(py - 1);
+    const comp = zone.actors.find((a) => a.id === 'actor_comp_test')!;
+    expect(comp.x).toBe(px);
+    expect(comp.y).toBe(py);
+
+    // Step back & forth 10 turns so wandering NPCs stroll inside the castle
+    for (let i = 0; i < 10; i++) {
+      stepLocalZoneTurn(world, 0, i % 2 === 0 ? -1 : 1);
+    }
+    const movedNpcCount = zone.actors.filter(
+      (a) => a.kind === 'npc' && npcInitial.get(a.id) !== `${a.x},${a.y}`,
+    ).length;
+    expect(movedNpcCount).toBeGreaterThanOrEqual(1);
+  });
+
+  it('generates multi-floor BSP dungeons with torchlight FOV, stairs, treasure and patrolling guardians', () => {
+    const world = createNewWorld({
+      seed: 'qud-dungeon-seed',
+      heroName: '夜行者',
+      race: 'kenku',
+      classId: 'delver',
+      weaponFamily: 'dagger',
+    });
+
+    const dungeon = generateLocalZone(world, world.hero.hex, 1);
+    expect(dungeon.depth).toBe(1);
+    expect(dungeon.isIndoor).toBe(true);
+    expect(dungeon.tiles.includes('stairs_up')).toBe(true);
+    expect(dungeon.tiles.includes('stairs_down')).toBe(true);
+    expect(dungeon.actors.some((a) => a.kind === 'enemy')).toBe(true);
+
+    const exploredCount = dungeon.explored.filter(Boolean).length;
+    expect(exploredCount).toBeGreaterThan(10);
+    expect(exploredCount).toBeLessThan(ZONE_W * ZONE_H);
+  });
+
+  it('transitions into separate Tactical Combat Screen on enemy bump and leaves bones on victory', () => {
+    const world = createNewWorld({
+      seed: 'qud-combat-seed',
+      heroName: '索爾',
+      race: 'ashborn',
+      classId: 'vanguard',
+      weaponFamily: 'sword',
+    });
+
+    const zone = world.localZone!;
+    const ex = zone.playerX + 1;
+    const ey = zone.playerY;
+    zone.tiles[tileIndex(ex, ey)] = 'floor_stone';
+    const enemyActorId = 'actor_test_raider';
+    zone.actors.push({
+      id: enemyActorId,
+      kind: 'enemy',
+      name: '入侵劫掠者',
+      x: ex,
+      y: ey,
+      enemyCategory: 'faction',
+      enemyTier: 1,
+      homeX: ex,
+      homeY: ey,
+      wanderRadius: 2,
+      alive: true,
+    });
+
+    // Bumping the enemy returns bumpedEnemy instead of fighting inline on the map
+    const stepRes = stepLocalZoneTurn(world, 1, 0);
+    expect(stepRes.moved).toBe(false);
+    expect(stepRes.bumpedEnemy?.id).toBe(enemyActorId);
+
+    // Launch Tactical Combat Screen linked to zoneActorId
+    const rng = createRng('combat-unit-test');
+    const { enemy, description } = spawnBiomeEnemy(world, 'verdant_wilds', 1, rng);
+    enemy.hp = 1; // Guarantee 1-hit victory
+    startCombat(world, enemy, description, 'wilderness', { zoneActorId: enemyActorId });
+    expect(world.activeCombat).not.toBeNull();
+    expect(world.activeCombat?.zoneActorId).toBe(enemyActorId);
+
+    // Execute 1 strike -> victory clears zone actor and turns tile into bones!
+    const basicSkill = WEAPON_SKILLS.sword[0];
+    const outcome = executeCombatTurn(world, { type: 'weapon_skill', skillId: basicSkill.id });
+    expect(outcome.ended).toBe(true);
+    expect(outcome.result).toBe('victory');
+    expect(world.activeCombat).toBeNull();
+    expect(world.clearedZoneActorIds[enemyActorId]).toBe(true);
+    expect(zone.actors.some((a) => a.id === enemyActorId)).toBe(false);
+    expect(zone.tiles[tileIndex(ex, ey)]).toBe('bones');
+  });
+
+  it('leaves visible war ruins, craters, rubble, bones and scavengable war caches after wars', () => {
+    const world = createNewWorld({
+      seed: 'qud-war-ruins-seed',
+      heroName: '維克多',
+      race: 'human',
+      classId: 'vanguard',
+      weaponFamily: 'sword',
+    });
+
+    const capitalTile = getHexTile(world, world.hero.hex.q, world.hero.hex.r);
+    const capSite = capitalTile.site!;
+    world.siteStates[capSite.id] = {
+      ...world.siteStates[capSite.id],
+      siteId: capSite.id,
+      visitCount: 1,
+      warScarred: '測試戰役圍城戰痕',
+    };
+
+    const scarredCitadel = generateLocalZone(world, world.hero.hex, 0);
+    expect(scarredCitadel.hasWarScars).toBe(true);
+    const scarTiles = scarredCitadel.tiles.filter((t) =>
+      ['wall_ruined', 'crater', 'rubble', 'bones', 'war_banner', 'floor_ash'].includes(t),
+    );
+    expect(scarTiles.length).toBeGreaterThanOrEqual(5);
+    expect(scarredCitadel.props.some((p) => p.kind === 'war_cache')).toBe(true);
+
+    // Verify simulation war conclusion stamps warScarred onto settlements & battlefield ruins outside the gates
+    const alive = world.factions.filter((f) => !f.isExtinct);
+    expect(alive.length).toBeGreaterThanOrEqual(2);
+    const frontHex = { q: world.hero.hex.q + 1, r: world.hero.hex.r };
+    world.wars.push({
+      id: 'war_test_ruins',
+      name: '鹽漠圍城戰',
+      attackerId: alive[0].id,
+      defenderId: alive[1].id,
+      startedYear: world.year,
+      targetHex: { ...world.hero.hex },
+      targetSiteName: capSite.name,
+      frontHex,
+      warScore: 95,
+      casualties: 400,
+      status: 'active',
+    });
+    advanceWorldTime(world, 60, false);
+
+    const concluded = world.wars.find((w) => w.id === 'war_test_ruins');
+    expect(concluded?.status).toBe('concluded');
+    const frontKey = `${frontHex.q},${frontHex.r}`;
+    expect(world.mutations[frontKey]?.warScarred).toBe(true);
+
+    const battlefieldZone = generateLocalZone(world, frontHex, 0);
+    expect(battlefieldZone.hasWarScars).toBe(true);
+    expect(battlefieldZone.props.some((p) => p.kind === 'war_cache')).toBe(true);
+  });
+
+  it('detects seamless outdoor edge crossing when walking off a surface zone boundary', () => {
+    const world = createNewWorld({
+      seed: 'qud-edge-seed',
+      heroName: '行者',
+      race: 'elf',
+      classId: 'ranger',
+      weaponFamily: 'bow',
+    });
+
+    const zone = world.localZone!;
+    zone.playerX = ZONE_W - 1;
+    zone.playerY = 9;
+    const edgeRes = stepLocalZoneTurn(world, 1, 0);
+    expect(edgeRes.moved).toBe(false);
+    expect(edgeRes.crossedEdge).toBe('e');
+  });
+});

@@ -208,6 +208,7 @@ export function runMacroWorldTick(
         world.mutations[targetKey] = {
           hexKey: targetKey,
           biomeOverride: 'ashen_waste',
+          warScarred: true,
           siteOverride: {
             id: `razed_${targetSite.id}_${world.year}`,
             name: `${war.targetSiteName}（戰火焦墟）`,
@@ -222,14 +223,42 @@ export function runMacroWorldTick(
           scarredLabel: `${world.year}年焚城遺址`,
         };
       } else if (targetSite) {
-        war.outcomeSummary = `${atk.name}攻佔了「${war.targetSiteName}」，城頭改掛${RACES[atk.primaryRace].name}旗幟！`;
+        war.outcomeSummary = `${atk.name}攻佔了「${war.targetSiteName}」，城頭改掛${RACES[atk.primaryRace].name}旗幟並留下戰火殘垣！`;
         world.siteStates[targetSite.id] = {
           ...(world.siteStates[targetSite.id] ?? { siteId: targetSite.id, visitCount: 0 }),
           underSiegeByFactionId: undefined,
           capturedByFactionId: atk.id,
+          warScarred: `${world.year}年「${war.name}」攻城戰痕`,
         };
       } else {
-        war.outcomeSummary = `${atk.name}於邊境戰線徹底擊潰${def.name}主力！`;
+        war.outcomeSummary = `${atk.name}於邊境戰線徹底擊潰${def.name}主力，留下滿地殘骸的新古戰場！`;
+      }
+
+      // Always leave permanent war ruins / battlefield traces outside the city without overwriting a standing settlement!
+      const bfHex =
+        coordKey(war.frontHex) === targetKey
+          ? { q: war.targetHex.q + 1, r: war.targetHex.r }
+          : { ...war.frontHex };
+      const bfKey = coordKey(bfHex);
+      if (!world.mutations[bfKey]) {
+        world.mutations[bfKey] = {
+          hexKey: bfKey,
+          biomeOverride: 'ashen_waste',
+          warScarred: true,
+          siteOverride: {
+            id: `war_bf_${war.id}`,
+            name: `${war.targetSiteName}外・古戰場`,
+            type: 'battlefield',
+            hex: bfHex,
+            regionKey: '0,0',
+            frontierTier: 1,
+            loreSummary: `紀元 ${world.year} 年「${war.name}」留下的戰後廢墟與斷矛戰場，四處散落著焦土彈坑與遺落軍資。`,
+          },
+          chronicleIds: [],
+          scarredLabel: `${world.year}年戰火廢墟`,
+        };
+      } else {
+        world.mutations[bfKey].warScarred = true;
       }
 
       addChronicle(world, {
@@ -248,6 +277,31 @@ export function runMacroWorldTick(
       atk.power = Math.max(12, atk.power - 10);
       if (targetSite && world.siteStates[targetSite.id]) {
         world.siteStates[targetSite.id].underSiegeByFactionId = undefined;
+        world.siteStates[targetSite.id].warScarred = `${world.year}年「${war.name}」守城戰痕`;
+      }
+      const bfHex =
+        coordKey(war.frontHex) === targetKey
+          ? { q: war.targetHex.q + 1, r: war.targetHex.r }
+          : { ...war.frontHex };
+      const bfKey = coordKey(bfHex);
+      if (!world.mutations[bfKey]) {
+        world.mutations[bfKey] = {
+          hexKey: bfKey,
+          warScarred: true,
+          siteOverride: {
+            id: `war_bf_${war.id}`,
+            name: `${war.targetSiteName}外・焦土戰線`,
+            type: 'battlefield',
+            hex: bfHex,
+            regionKey: '0,0',
+            frontierTier: 1,
+            loreSummary: `紀元 ${world.year} 年「${war.name}」擊退敵軍後遺留的戰場痕跡與殘破工事。`,
+          },
+          chronicleIds: [],
+          scarredLabel: `${world.year}年戰火痕跡`,
+        };
+      } else {
+        world.mutations[bfKey].warScarred = true;
       }
       addChronicle(world, {
         category: 'war',
