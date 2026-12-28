@@ -13,8 +13,8 @@ import type {
 } from './types';
 import { getHexTile } from './worldGen';
 
-export const ZONE_W = 28;
-export const ZONE_H = 18;
+export const ZONE_W = 32;
+export const ZONE_H = 22;
 
 const SOLID_TILES = new Set<ZoneTileKind>([
   'wall_stone',
@@ -74,7 +74,7 @@ function buildBuilding(
   doorSide: 'n' | 's' | 'e' | 'w',
   ruined = false,
   rng?: Rng,
-) {
+): { doorX: number; doorY: number; outX: number; outY: number } {
   fillRect(tiles, x, y, w, h, floor);
   for (let xx = x; xx < x + w; xx++) {
     setTile(tiles, xx, y, ruined && rng?.chance(0.4) ? 'wall_ruined' : wall);
@@ -85,9 +85,209 @@ function buildBuilding(
     setTile(tiles, x + w - 1, yy, ruined && rng?.chance(0.4) ? 'wall_ruined' : wall);
   }
 
-  const dx = doorSide === 'w' ? x : doorSide === 'e' ? x + w - 1 : x + Math.floor(w / 2);
-  const dy = doorSide === 'n' ? y : doorSide === 's' ? y + h - 1 : y + Math.floor(h / 2);
-  setTile(tiles, dx, dy, ruined ? 'rubble' : 'door_closed');
+  const doorX = doorSide === 'w' ? x : doorSide === 'e' ? x + w - 1 : x + Math.floor(w / 2);
+  const doorY = doorSide === 'n' ? y : doorSide === 's' ? y + h - 1 : y + Math.floor(h / 2);
+  setTile(tiles, doorX, doorY, ruined ? 'rubble' : 'door_closed');
+  const outX = doorSide === 'w' ? doorX - 1 : doorSide === 'e' ? doorX + 1 : doorX;
+  const outY = doorSide === 'n' ? doorY - 1 : doorSide === 's' ? doorY + 1 : doorY;
+  return { doorX, doorY, outX, outY };
+}
+
+interface PlacedRoom {
+  tag: string;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  cx: number;
+  cy: number;
+  doorX: number;
+  doorY: number;
+  outX: number;
+  outY: number;
+}
+
+function chooseDoorSideToward(
+  rx: number,
+  ry: number,
+  rw: number,
+  rh: number,
+  targetX: number,
+  targetY: number,
+  rng: Rng,
+): 'n' | 's' | 'e' | 'w' {
+  const cx = rx + Math.floor(rw / 2);
+  const cy = ry + Math.floor(rh / 2);
+  const dx = targetX - cx;
+  const dy = targetY - cy;
+  if (Math.abs(dx) > Math.abs(dy) + 1) return dx > 0 ? 'e' : 'w';
+  if (Math.abs(dy) > Math.abs(dx) + 1) return dy > 0 ? 's' : 'n';
+  return rng.chance(0.5) ? (dx >= 0 ? 'e' : 'w') : dy >= 0 ? 's' : 'n';
+}
+
+function tryPlaceProceduralRoom(
+  tiles: ZoneTileKind[],
+  rng: Rng,
+  placed: PlacedRoom[],
+  bounds: { minX: number; maxX: number; minY: number; maxY: number },
+  spec: {
+    tag: string;
+    minW: number;
+    maxW: number;
+    minH: number;
+    maxH: number;
+    wall: ZoneTileKind;
+    floor: ZoneTileKind;
+    ruined?: boolean;
+  },
+  plazaX: number,
+  plazaY: number,
+  forbiddenTiles: Set<string>,
+): PlacedRoom | null {
+  for (let attempt = 0; attempt < 95; attempt++) {
+    const w = rng.int(spec.minW, spec.maxW);
+    const h = rng.int(spec.minH, spec.maxH);
+    if (bounds.maxX - bounds.minX + 1 < w || bounds.maxY - bounds.minY + 1 < h) continue;
+    const x = rng.int(bounds.minX, bounds.maxX - w + 1);
+    const y = rng.int(bounds.minY, bounds.maxY - h + 1);
+
+    // Keep at least 1-tile walkable street margin around every room so doors never seal each other!
+    const overlapsRoom = placed.some(
+      (r) => x < r.x + r.w + 1 && x + w + 1 > r.x && y < r.y + r.h + 1 && y + h + 1 > r.y,
+    );
+    if (overlapsRoom) continue;
+
+    // Avoid overlapping plaza campfire or forbidden corridors/waterways
+    let hitsForbidden = false;
+    for (let yy = y; yy < y + h && !hitsForbidden; yy++) {
+      for (let xx = x; xx < x + w; xx++) {
+        if (forbiddenTiles.has(`${xx},${yy}`)) {
+          hitsForbidden = true;
+          break;
+        }
+      }
+    }
+    if (hitsForbidden) continue;
+
+    const doorSide = chooseDoorSideToward(x, y, w, h, plazaX, plazaY, rng);
+    const door = buildBuilding(
+      tiles,
+      x,
+      y,
+      w,
+      h,
+      spec.wall,
+      spec.floor,
+      doorSide,
+      Boolean(spec.ruined),
+      rng,
+    );
+    // Ensure the step directly outside the doorway is clear walkable ground
+    if (inBounds(door.outX, door.outY)) {
+      const ot = getTile(tiles, door.outX, door.outY);
+      if (ot === 'water' || ot === 'tree' || ot === 'wall_stone' || ot === 'wall_wood' || ot === 'wall_chrome' || ot === 'campfire') {
+        setTile(tiles, door.outX, door.outY, 'floor_road');
+      }
+    }
+
+    const room: PlacedRoom = {
+      tag: spec.tag,
+      x,
+      y,
+      w,
+      h,
+      cx: x + Math.floor(w / 2),
+      cy: y + Math.floor(h / 2),
+      ...door,
+    };
+    placed.push(room);
+    return room;
+  }
+  return null;
+}
+
+/**
+ * Self-healing 4-way connectivity pass: verifies every target prop/stairs is reachable from (startX, startY),
+ * carving a clean floor/road walkway if any random water/wall/tree blocked off an area.
+ */
+function ensureTargetsReachable(
+  tiles: ZoneTileKind[],
+  startX: number,
+  startY: number,
+  targets: Array<{ x: number; y: number; exact?: boolean }>,
+  roadTile: ZoneTileKind = 'floor_road',
+  blockedCoords?: Set<string>,
+): void {
+  const dirs: Array<[number, number]> = [
+    [1, 0],
+    [-1, 0],
+    [0, 1],
+    [0, -1],
+  ];
+
+  const computeReachable = (target: { x: number; y: number; exact?: boolean }) => {
+    const visited = new Uint8Array(ZONE_W * ZONE_H);
+    const q: number[] = [tileIndex(startX, startY)];
+    visited[tileIndex(startX, startY)] = 1;
+    let head = 0;
+    while (head < q.length) {
+      const cur = q[head++];
+      const cx = cur % ZONE_W;
+      const cy = Math.floor(cur / ZONE_W);
+      for (const [dx, dy] of dirs) {
+        const nx = cx + dx;
+        const ny = cy + dy;
+        if (!inBounds(nx, ny)) continue;
+        const idx = tileIndex(nx, ny);
+        if (visited[idx]) continue;
+        const tk = tiles[idx];
+        if (isZoneTileSolid(tk) && tk !== 'door_closed') continue;
+        if (
+          blockedCoords?.has(`${nx},${ny}`) &&
+          !(target.exact && nx === target.x && ny === target.y)
+        ) {
+          continue;
+        }
+        visited[idx] = 1;
+        q.push(idx);
+      }
+    }
+    return visited;
+  };
+
+  for (const t of targets) {
+    const visited = computeReachable(t);
+    let ok = false;
+    if (t.exact) {
+      ok = visited[tileIndex(t.x, t.y)] === 1;
+    } else {
+      for (const [dx, dy] of dirs) {
+        const nx = t.x + dx;
+        const ny = t.y + dy;
+        if (inBounds(nx, ny) && visited[tileIndex(nx, ny)] === 1) {
+          ok = true;
+          break;
+        }
+      }
+    }
+    if (ok) continue;
+
+    // Carve an orthogonal floor corridor from (startX, startY) to right beside/onto target!
+    let cx = startX;
+    let cy = startY;
+    while (cx !== t.x || cy !== t.y) {
+      if (Math.abs(t.x - cx) >= Math.abs(t.y - cy)) {
+        cx += t.x > cx ? 1 : -1;
+      } else {
+        cy += t.y > cy ? 1 : -1;
+      }
+      if (!t.exact && cx === t.x && cy === t.y) break;
+      const curT = getTile(tiles, cx, cy);
+      if (isZoneTileSolid(curT) && curT !== 'door_closed') {
+        setTile(tiles, cx, cy, curT === 'wall_stone' || curT === 'wall_wood' || curT === 'wall_chrome' ? 'door_closed' : roadTile);
+      }
+    }
+  }
 }
 
 function scatterWarScars(
@@ -156,7 +356,8 @@ function findOpenSpotNear(
         const y = ty + dy;
         if (!inBounds(x, y)) continue;
         const k = `${x},${y}`;
-        if (!isZoneTileSolid(getTile(tiles, x, y)) && !occupied.has(k)) {
+        const t = getTile(tiles, x, y);
+        if (!isZoneTileSolid(t) && t !== 'door_open' && t !== 'stairs_down' && t !== 'stairs_up' && !occupied.has(k)) {
           occupied.add(k);
           return { x, y };
         }
@@ -255,6 +456,8 @@ export function generateLocalZone(
   let playerY = ZONE_H - 3;
   let isIndoor = depth >= 1;
   let maxDepth = site?.maxDepth ?? (site?.type === 'citadel' ? 2 : 0);
+  let styleTag = '';
+  const mustReachTargets: Array<{ x: number; y: number; exact?: boolean }> = [];
 
   // ==================== CASE A: MULTI-FLOOR ROGUELIKE DUNGEON (DEPTH >= 1) ====================
   if (depth >= 1) {
@@ -276,8 +479,9 @@ export function generateLocalZone(
       cy: number;
     }
     const rooms: Room[] = [];
-    for (let attempt = 0; attempt < 36 && rooms.length < 7; attempt++) {
-      const rw = rng.int(4, 7);
+    const targetRooms = rng.int(6, 10);
+    for (let attempt = 0; attempt < 60 && rooms.length < targetRooms; attempt++) {
+      const rw = rng.int(4, 8);
       const rh = rng.int(4, 6);
       const rx = rng.int(2, ZONE_W - rw - 2);
       const ry = rng.int(2, ZONE_H - rh - 2);
@@ -296,27 +500,56 @@ export function generateLocalZone(
         };
         if (rooms.length > 0) {
           const prev = rooms[rooms.length - 1];
-          // Carve orthogonal corridor between previous room & this room
           let cx = prev.cx;
           let cy = prev.cy;
-          while (cx !== room.cx) {
+          const horizFirst = rng.chance(0.5);
+          const carve = () => {
+            if (horizFirst) {
+              while (cx !== room.cx) {
+                setTile(tiles, cx, cy, baseFloor);
+                cx += room.cx > cx ? 1 : -1;
+              }
+              while (cy !== room.cy) {
+                setTile(tiles, cx, cy, baseFloor);
+                cy += room.cy > cy ? 1 : -1;
+              }
+            } else {
+              while (cy !== room.cy) {
+                setTile(tiles, cx, cy, baseFloor);
+                cy += room.cy > cy ? 1 : -1;
+              }
+              while (cx !== room.cx) {
+                setTile(tiles, cx, cy, baseFloor);
+                cx += room.cx > cx ? 1 : -1;
+              }
+            }
             setTile(tiles, cx, cy, baseFloor);
-            cx += room.cx > cx ? 1 : -1;
-          }
-          while (cy !== room.cy) {
-            setTile(tiles, cx, cy, baseFloor);
-            cy += room.cy > cy ? 1 : -1;
-          }
-          setTile(tiles, cx, cy, baseFloor);
+          };
+          carve();
         }
         rooms.push(room);
       }
     }
 
-    // Fallback central room if needed
+    // Add 1-2 extra loop corridors so dungeons feel non-linear and tactical!
+    if (rooms.length >= 4) {
+      const a = rooms[0];
+      const b = rooms[Math.floor(rooms.length / 2)];
+      let cx = a.cx;
+      let cy = a.cy;
+      while (cx !== b.cx) {
+        setTile(tiles, cx, cy, baseFloor);
+        cx += b.cx > cx ? 1 : -1;
+      }
+      while (cy !== b.cy) {
+        setTile(tiles, cx, cy, baseFloor);
+        cy += b.cy > cy ? 1 : -1;
+      }
+    }
+
     if (rooms.length === 0) {
-      fillRect(tiles, 4, 4, 20, 10, baseFloor);
-      rooms.push({ x: 4, y: 4, w: 20, h: 10, cx: 14, cy: 9 });
+      fillRect(tiles, 4, 4, 24, 14, baseFloor);
+      rooms.push({ x: 4, y: 4, w: 24, h: 14, cx: 16, cy: 11 });
     }
 
     const startRoom = rooms[0];
@@ -332,8 +565,8 @@ export function generateLocalZone(
     if (depth < effMaxDepth) {
       setTile(tiles, endRoom.cx, endRoom.cy, 'stairs_down');
       occupied.add(`${endRoom.cx},${endRoom.cy}`);
+      mustReachTargets.push({ x: endRoom.cx, y: endRoom.cy, exact: true });
     } else {
-      // Deepest Boss Vault: Artifact / Treasure Chest + Boss Guardian!
       const vaultPropId = `prop_vault_${zoneKey}`;
       props.push({
         id: vaultPropId,
@@ -345,6 +578,7 @@ export function generateLocalZone(
         artifactId: site?.artifactId,
       });
       occupied.add(`${endRoom.cx},${endRoom.cy}`);
+      mustReachTargets.push({ x: endRoom.cx, y: endRoom.cy });
 
       const bossId = `actor_boss_${zoneKey}`;
       if (!world.clearedZoneActorIds[bossId]) {
@@ -366,9 +600,15 @@ export function generateLocalZone(
       }
     }
 
-    // Populate middle rooms with Lore Tablets, Chests, Traps, and Patrolling Dungeon Monsters!
     for (let i = 1; i < rooms.length; i++) {
       const r = rooms[i];
+      // Atmospheric room flavor (braziers, bones, puddles)
+      if (rng.chance(0.45) && r.w >= 5 && r.h >= 5) {
+        const deco: ZoneTileKind =
+          site?.type === 'catacomb' ? 'bones' : rng.chance(0.5) ? 'rubble' : 'campfire';
+        setTile(tiles, r.x + 1, r.y + 1, deco);
+      }
+
       if (i === 1) {
         const tabId = `prop_tab_${zoneKey}_${i}`;
         props.push({
@@ -391,7 +631,7 @@ export function generateLocalZone(
           used: Boolean(world.usedZonePropIds[chId]),
         });
         occupied.add(`${r.cx},${r.cy}`);
-      } else if (rng.chance(0.55)) {
+      } else if (rng.chance(0.5)) {
         const trId = `prop_trap_${zoneKey}_${i}`;
         props.push({
           id: trId,
@@ -422,72 +662,278 @@ export function generateLocalZone(
       }
     }
   }
-  // ==================== CASE B: WALKABLE CITADEL / CASTLE INTERIOR ====================
+  // ==================== CASE B: TRUE PROCEDURAL CASTLE / CITADEL INTERIOR ====================
   else if (site?.type === 'citadel') {
-    // Moat ring around fortress with 4 drawbridge roads!
-    fillRect(tiles, 2, 1, ZONE_W - 4, ZONE_H - 2, 'water');
-    fillRect(tiles, 4, 3, ZONE_W - 8, ZONE_H - 6, 'floor_stone');
+    const ownerFaction = world.factions.find((f) => f.id === tile.controllingFactionId);
+    const ownerRace = ownerFaction?.primaryRace;
+    const primaryWall: ZoneTileKind =
+      ownerRace === 'hollowforged' || ownerRace === 'dwarf'
+        ? rng.chance(0.55)
+          ? 'wall_chrome'
+          : 'wall_stone'
+        : 'wall_stone';
+    const secondaryWall: ZoneTileKind = rng.chance(0.5) ? 'wall_wood' : primaryWall;
+    const courtyardFloor: ZoneTileKind =
+      ownerRace === 'elf'
+        ? 'floor_grass'
+        : ownerRace === 'ashborn'
+          ? 'floor_ash'
+          : rng.chance(0.35)
+            ? 'floor_grass'
+            : 'floor_stone';
 
-    // Outer thick castle stone walls
-    for (let x = 4; x < ZONE_W - 4; x++) {
-      setTile(tiles, x, 3, 'wall_stone');
-      setTile(tiles, x, ZONE_H - 4, 'wall_stone');
-    }
-    for (let y = 3; y < ZONE_H - 3; y++) {
-      setTile(tiles, 4, y, 'wall_stone');
-      setTile(tiles, ZONE_W - 5, y, 'wall_stone');
+    const archetype = rng.pick(['moat', 'concentric', 'canal', 'spire_court'] as const);
+    styleTag =
+      archetype === 'moat'
+        ? '水城護城堡'
+        : archetype === 'concentric'
+          ? '雙重內堡要塞'
+          : archetype === 'canal'
+            ? '運河雙翼要塞'
+            : '星銅衛城';
+
+    // Asymmetric outer wall bounds & randomized plaza center!
+    const wallL = archetype === 'moat' ? 4 : rng.int(2, 4);
+    const wallR = ZONE_W - 1 - (archetype === 'moat' ? 4 : rng.int(2, 4));
+    const wallT = archetype === 'moat' ? 3 : rng.int(2, 3);
+    const wallB = ZONE_H - 1 - (archetype === 'moat' ? 3 : rng.int(2, 3));
+
+    const plazaX = rng.int(wallL + 7, wallR - 7);
+    const plazaY = rng.int(wallT + 5, wallB - 5);
+
+    if (archetype === 'moat') {
+      fillRect(tiles, wallL - 2, wallT - 2, wallR - wallL + 5, wallB - wallT + 5, 'water');
+    } else if (archetype === 'spire_court') {
+      // Ornamental outer gardens / braziers
+      for (let i = 0; i < 18; i++) {
+        setTile(tiles, rng.int(1, ZONE_W - 2), rng.int(1, ZONE_H - 2), rng.chance(0.6) ? 'tree' : 'rubble');
+      }
     }
 
-    // 4 Drawbridge Roads & Open Castle Gates (N, S, W, E)
+    // Courtyard interior ground
+    fillRect(tiles, wallL, wallT, wallR - wallL + 1, wallB - wallT + 1, courtyardFloor);
+
+    // Outer perimeter stone/chrome fortress walls
+    for (let x = wallL; x <= wallR; x++) {
+      setTile(tiles, x, wallT, primaryWall);
+      setTile(tiles, x, wallB, primaryWall);
+    }
+    for (let y = wallT; y <= wallB; y++) {
+      setTile(tiles, wallL, y, primaryWall);
+      setTile(tiles, wallR, y, primaryWall);
+    }
+
+    // Optional corner guard bastions (3x3 turrets) on concentric / moat / spire archetypes
+    if (rng.chance(0.75)) {
+      for (const [cx, cy] of [
+        [wallL, wallT],
+        [wallR - 2, wallT],
+        [wallL, wallB - 2],
+        [wallR - 2, wallB - 2],
+      ]) {
+        fillRect(tiles, cx, cy, 3, 3, primaryWall);
+        setTile(tiles, cx + 1, cy + 1, 'floor_stone');
+      }
+    }
+
+    // Archetype-specific internal terrain (canal river or concentric inner curtain wall!)
+    const forbidden = new Set<string>();
+    if (archetype === 'canal') {
+      const verticalCanal = rng.chance(0.6);
+      if (verticalCanal) {
+        const cx = plazaX + rng.pick([-3, 3]);
+        for (let y = wallT + 1; y < wallB; y++) {
+          setTile(tiles, cx, y, 'water');
+          forbidden.add(`${cx},${y}`);
+        }
+        // Carve 2 stone bridges across the fortress canal!
+        const b1 = rng.int(wallT + 2, plazaY - 1);
+        const b2 = rng.int(plazaY + 1, wallB - 2);
+        for (const by of [b1, plazaY, b2]) {
+          setTile(tiles, cx, by, 'floor_road');
+        }
+      } else {
+        const cy = plazaY + rng.pick([-2, 2]);
+        for (let x = wallL + 1; x < wallR; x++) {
+          setTile(tiles, x, cy, 'water');
+          forbidden.add(`${x},${cy}`);
+        }
+        const b1 = rng.int(wallL + 3, plazaX - 2);
+        const b2 = rng.int(plazaX + 2, wallR - 3);
+        for (const bx of [b1, plazaX, b2]) {
+          setTile(tiles, bx, cy, 'floor_road');
+        }
+      }
+    } else if (archetype === 'concentric') {
+      // Partial inner curtain wall ring framing the central plaza!
+      const iL = Math.max(wallL + 3, plazaX - 5);
+      const iR = Math.min(wallR - 3, plazaX + 5);
+      const iT = Math.max(wallT + 2, plazaY - 3);
+      const iB = Math.min(wallB - 2, plazaY + 3);
+      for (let x = iL; x <= iR; x++) {
+        if (Math.abs(x - plazaX) > 1) {
+          setTile(tiles, x, iT, primaryWall);
+          setTile(tiles, x, iB, primaryWall);
+        }
+      }
+      for (let y = iT; y <= iB; y++) {
+        if (Math.abs(y - plazaY) > 1) {
+          setTile(tiles, iL, y, primaryWall);
+          setTile(tiles, iR, y, primaryWall);
+        }
+      }
+    }
+
+    // Carve 4 Gateways & Drawbridge Roads aligned with plazaX / plazaY!
     for (let y = 0; y < ZONE_H; y++) {
-      if (y <= 3 || y >= ZONE_H - 4) {
-        setTile(tiles, 13, y, 'floor_road');
-        setTile(tiles, 14, y, 'floor_road');
+      if (y <= wallT || y >= wallB) {
+        setTile(tiles, plazaX, y, 'floor_road');
+        setTile(tiles, Math.min(wallR - 1, plazaX + 1), y, 'floor_road');
       }
     }
     for (let x = 0; x < ZONE_W; x++) {
-      if (x <= 4 || x >= ZONE_W - 5) {
-        setTile(tiles, x, 9, 'floor_road');
+      if (x <= wallL || x >= wallR) {
+        setTile(tiles, x, plazaY, 'floor_road');
       }
     }
-    // Cross courtyard cobble roads
-    fillRect(tiles, 13, 4, 2, ZONE_H - 8, 'floor_road');
-    fillRect(tiles, 5, 9, ZONE_W - 10, 1, 'floor_road');
-    setTile(tiles, 13, 9, 'campfire');
+    // Central courtyard cobblestone plaza + campfire
+    fillRect(tiles, plazaX - 2, plazaY - 1, 5, 3, 'floor_road');
+    setTile(tiles, plazaX, plazaY, 'campfire');
+    for (let py = plazaY - 2; py <= plazaY + 2; py++) {
+      for (let px = plazaX - 2; px <= plazaX + 2; px++) {
+        forbidden.add(`${px},${py}`);
+      }
+    }
+    // Keep gate entrances clear of rooms
+    for (const [gx, gy] of [
+      [plazaX, wallT + 1],
+      [plazaX, wallB - 1],
+      [wallL + 1, plazaY],
+      [wallR - 1, plazaY],
+    ]) {
+      forbidden.add(`${gx},${gy}`);
+    }
 
-    // Interior Rooms inside Castle (all doors open directly onto the central courtyard roads!)
-    // 1. Throne Hall (North)
-    buildBuilding(tiles, 10, 4, 8, 4, 'wall_stone', 'floor_stone', 's');
-    // 2. Royal Smithy & Heirloom Forge (West Wing, south door onto y=9 road)
-    buildBuilding(tiles, 5, 4, 5, 5, 'wall_stone', 'floor_wood', 's');
-    props.push({ id: `forge_${site.id}`, kind: 'forge', x: 6, y: 5, label: '主城鍛爐（鑄造世代傳家寶）', used: false });
-    // 3. Castle Tavern & Barracks (East Wing, south door onto y=9 road)
-    buildBuilding(tiles, 18, 4, 5, 5, 'wall_stone', 'floor_wood', 's');
-    props.push({ id: `inn_${site.id}`, kind: 'inn_bed', x: 21, y: 5, label: '旅店床鋪（投宿療傷）', used: false });
-    props.push({ id: `bounty_${site.id}`, kind: 'bounty_board', x: 16, y: 8, label: '王城懸賞公告欄', used: false });
-    // 4. Courtyard Market Hall (South-West, north door onto y=9 road)
-    buildBuilding(tiles, 5, 10, 6, 4, 'wall_wood', 'floor_wood', 'n');
-    props.push({ id: `market_${site.id}`, kind: 'market_stall', x: 7, y: 12, label: '城堡市集商攤（交易物資）', used: false });
-    // 5. Castle Catacomb Stairs (South-East Vault, north door onto y=9 road)
-    buildBuilding(tiles, 17, 10, 6, 4, 'wall_stone', 'floor_dungeon', 'n');
-    setTile(tiles, 21, 12, 'stairs_down');
+    // Procedurally place 6-8 unique non-overlapping rooms inside the fortress!
+    const roomBounds = {
+      minX: wallL + 1,
+      maxX: wallR - 1,
+      minY: wallT + 1,
+      maxY: wallB - 1,
+    };
+    const placedRooms: PlacedRoom[] = [];
+    const roomSpecs = rng.shuffle([
+      { tag: 'throne', minW: 6, maxW: 8, minH: 4, maxH: 5, wall: primaryWall, floor: 'floor_stone' as ZoneTileKind },
+      { tag: 'forge', minW: 5, maxW: 7, minH: 4, maxH: 5, wall: primaryWall, floor: 'floor_wood' as ZoneTileKind },
+      { tag: 'inn', minW: 5, maxW: 7, minH: 4, maxH: 5, wall: secondaryWall, floor: 'floor_wood' as ZoneTileKind },
+      { tag: 'market', minW: 5, maxW: 7, minH: 4, maxH: 5, wall: secondaryWall, floor: 'floor_wood' as ZoneTileKind },
+      { tag: 'catacomb', minW: 5, maxW: 6, minH: 4, maxH: 5, wall: primaryWall, floor: 'floor_dungeon' as ZoneTileKind },
+      { tag: 'archive', minW: 4, maxW: 6, minH: 4, maxH: 5, wall: primaryWall, floor: 'floor_stone' as ZoneTileKind },
+      { tag: 'barracks', minW: 4, maxW: 6, minH: 4, maxH: 5, wall: secondaryWall, floor: 'floor_wood' as ZoneTileKind },
+    ]);
 
-    playerX = 14;
-    playerY = 11;
-    occupied.add(`${playerX},${playerY}`);
-    props.forEach((p) => occupied.add(`${p.x},${p.y}`));
+    for (const spec of roomSpecs) {
+      tryPlaceProceduralRoom(
+        tiles,
+        rng,
+        placedRooms,
+        roomBounds,
+        { ...spec, ruined: hasWarScars && rng.chance(0.35) },
+        plazaX,
+        plazaY,
+        forbidden,
+      );
+    }
 
-    // Place all Persistent Named Castle NPCs inside their rooms/courtyard so they wander!
+    // Place core interactive props INSIDE the randomly generated rooms (with safe courtyard fallback if cramped)
+    const getRoomCenter = (tag: string): { x: number; y: number } => {
+      const rm = placedRooms.find((r) => r.tag === tag);
+      if (rm) return { x: rm.cx, y: rm.cy };
+      return findOpenSpotNear(tiles, rng.int(wallL + 3, wallR - 3), rng.int(wallT + 2, wallB - 2), occupied);
+    };
+
+    const forgePt = getRoomCenter('forge');
+    props.push({ id: `forge_${site.id}`, kind: 'forge', x: forgePt.x, y: forgePt.y, label: '主城鍛爐（鑄造世代傳家寶）', used: false });
+    occupied.add(`${forgePt.x},${forgePt.y}`);
+    mustReachTargets.push({ x: forgePt.x, y: forgePt.y });
+
+    const innPt = getRoomCenter('inn');
+    props.push({ id: `inn_${site.id}`, kind: 'inn_bed', x: innPt.x, y: innPt.y, label: '旅店床鋪（投宿療傷）', used: false });
+    occupied.add(`${innPt.x},${innPt.y}`);
+    mustReachTargets.push({ x: innPt.x, y: innPt.y });
+
+    const mktPt = getRoomCenter('market');
+    props.push({ id: `market_${site.id}`, kind: 'market_stall', x: mktPt.x, y: mktPt.y, label: '城堡市集商攤（交易物資）', used: false });
+    occupied.add(`${mktPt.x},${mktPt.y}`);
+    mustReachTargets.push({ x: mktPt.x, y: mktPt.y });
+
+    const bountyPt = findOpenSpotNear(tiles, plazaX + 2, plazaY, occupied);
+    props.push({ id: `bounty_${site.id}`, kind: 'bounty_board', x: bountyPt.x, y: bountyPt.y, label: '王城懸賞公告欄', used: false });
+    mustReachTargets.push({ x: bountyPt.x, y: bountyPt.y });
+
+    const catPt = getRoomCenter('catacomb');
+    setTile(tiles, catPt.x, catPt.y, 'stairs_down');
+    occupied.add(`${catPt.x},${catPt.y}`);
+    mustReachTargets.push({ x: catPt.x, y: catPt.y, exact: true });
+
+    // Bonus procedural archive lore tablet or barracks chest!
+    const archRm = placedRooms.find((r) => r.tag === 'archive');
+    if (archRm) {
+      const pid = `prop_cit_arch_${site.id}`;
+      props.push({
+        id: pid,
+        kind: 'lore_tablet',
+        x: archRm.cx,
+        y: archRm.cy,
+        label: '王城檔案石碑（遠古史料）',
+        used: Boolean(world.usedZonePropIds[pid]),
+      });
+      occupied.add(`${archRm.cx},${archRm.cy}`);
+    }
+    const barRm = placedRooms.find((r) => r.tag === 'barracks');
+    if (barRm && rng.chance(0.65)) {
+      const pid = `prop_cit_chest_${site.id}`;
+      props.push({
+        id: pid,
+        kind: 'chest',
+        x: barRm.cx,
+        y: barRm.cy,
+        label: '衛隊補給箱',
+        used: Boolean(world.usedZonePropIds[pid]),
+      });
+      occupied.add(`${barRm.cx},${barRm.cy}`);
+    }
+
+    // Courtyard flavor decorations (trees, pillars, braziers)
+    for (let i = 0; i < 8; i++) {
+      const dx = rng.int(wallL + 2, wallR - 2);
+      const dy = rng.int(wallT + 2, wallB - 2);
+      if (getTile(tiles, dx, dy) === courtyardFloor && !occupied.has(`${dx},${dy}`) && !forbidden.has(`${dx},${dy}`)) {
+        setTile(tiles, dx, dy, ownerRace === 'lizardfolk' ? 'water' : ownerRace === 'ashborn' ? 'campfire' : 'tree');
+      }
+    }
+
+    const spawnSpot = findOpenSpotNear(tiles, plazaX, plazaY + 1, occupied);
+    playerX = spawnSpot.x;
+    playerY = spawnSpot.y;
+
+    // Place all Persistent Named Castle NPCs inside their randomized rooms / plaza!
     const npcs = getSiteNpcs(world, site);
-    const homeSpots = [
-      { x: 14, y: 5 }, // Lord in throne hall
-      { x: 8, y: 6 },  // Smith in forge (clear of doorway at 7,8)
-      { x: 12, y: 6 }, // Scholar in hall
-      { x: 19, y: 6 }, // Innkeeper in tavern (clear of doorway at 20,8)
+    const roomSpots = [
+      placedRooms.find((r) => r.tag === 'throne'),
+      placedRooms.find((r) => r.tag === 'forge'),
+      placedRooms.find((r) => r.tag === 'inn'),
+      placedRooms.find((r) => r.tag === 'market'),
     ];
     npcs.forEach((npc, i) => {
       if (!npc.alive) return;
-      const spot = findOpenSpotNear(tiles, homeSpots[i]?.x ?? 14, homeSpots[i]?.y ?? 10, occupied);
+      const rm = roomSpots[i];
+      const spot = findOpenSpotNear(
+        tiles,
+        rm ? rm.cx : plazaX + rng.int(-2, 2),
+        rm ? rm.cy : plazaY + rng.int(-2, 2),
+        occupied,
+      );
       actors.push({
         id: `actor_${npc.id}`,
         kind: 'npc',
@@ -498,7 +944,7 @@ export function generateLocalZone(
         npcId: npc.id,
         homeX: spot.x,
         homeY: spot.y,
-        wanderRadius: 3,
+        wanderRadius: 4,
         alive: true,
       });
     });
@@ -507,56 +953,196 @@ export function generateLocalZone(
       scatterWarScars(tiles, props, rng, underSiege ? 1.4 : 0.85, zoneKey, world.usedZonePropIds);
     }
   }
-  // ==================== CASE C: WALKABLE TOWN / VILLAGE / OUTPOST ====================
+  // ==================== CASE C: TRUE PROCEDURAL TOWN / VILLAGE / OUTPOST ====================
   else if (site && SITE_TYPE_LABELS[site.type].category === 'settlement') {
-    // Crossroads + Central Campfire Plaza
-    fillRect(tiles, 0, 9, ZONE_W, 2, 'floor_road');
-    fillRect(tiles, 13, 0, 2, ZONE_H, 'floor_road');
-    fillRect(tiles, 11, 7, 6, 5, 'floor_stone');
-    setTile(tiles, 13, 9, 'campfire');
+    const settleArchetype = rng.pick(
+      site.type === 'outpost'
+        ? (['palisade', 'glade', 'crossroads'] as const)
+        : (['crossroads', 'riverside', 'palisade', 'glade'] as const),
+    );
+    styleTag =
+      settleArchetype === 'crossroads'
+        ? '十字商道聚落'
+        : settleArchetype === 'riverside'
+          ? '河畔橋鎮'
+          : settleArchetype === 'palisade'
+            ? '圍柵邊境聚落'
+            : '林間環營聚落';
 
-    // Perimeter trees for organic Caves of Qud settlement vibe
+    const plazaX = rng.int(10, ZONE_W - 11);
+    const plazaY = rng.int(7, ZONE_H - 8);
+    const forbidden = new Set<string>();
+
+    // Organic terrain & roads by settlement archetype
+    if (settleArchetype === 'crossroads') {
+      fillRect(tiles, 0, plazaY, ZONE_W, 2, 'floor_road');
+      fillRect(tiles, plazaX, 0, 2, ZONE_H, 'floor_road');
+      for (let x = 0; x < ZONE_W; x++) {
+        forbidden.add(`${x},${plazaY}`);
+        forbidden.add(`${x},${plazaY + 1}`);
+      }
+      for (let y = 0; y < ZONE_H; y++) {
+        forbidden.add(`${plazaX},${y}`);
+        forbidden.add(`${plazaX + 1},${y}`);
+      }
+    } else if (settleArchetype === 'riverside') {
+      const verticalRiver = rng.chance(0.55);
+      if (verticalRiver) {
+        let rx = rng.int(9, ZONE_W - 10);
+        for (let y = 0; y < ZONE_H; y++) {
+          if (y % 4 === 0 && rng.chance(0.5)) rx = Math.max(6, Math.min(ZONE_W - 7, rx + rng.pick([-1, 1])));
+          setTile(tiles, rx, y, 'water');
+          setTile(tiles, rx + 1, y, 'water');
+          forbidden.add(`${rx},${y}`);
+          forbidden.add(`${rx + 1},${y}`);
+        }
+        // Carve 2 bridges + east-west main road across the river!
+        fillRect(tiles, 0, plazaY, ZONE_W, 1, 'floor_road');
+        fillRect(tiles, 0, Math.min(ZONE_H - 3, plazaY + 5), ZONE_W, 1, 'floor_road');
+      } else {
+        let ry = rng.int(6, ZONE_H - 7);
+        for (let x = 0; x < ZONE_W; x++) {
+          if (x % 5 === 0 && rng.chance(0.5)) ry = Math.max(5, Math.min(ZONE_H - 6, ry + rng.pick([-1, 1])));
+          setTile(tiles, x, ry, 'water');
+          setTile(tiles, x, ry + 1, 'water');
+          forbidden.add(`${x},${ry}`);
+          forbidden.add(`${x},${ry + 1}`);
+        }
+        fillRect(tiles, plazaX, 0, 2, ZONE_H, 'floor_road');
+      }
+    } else if (settleArchetype === 'palisade') {
+      const pWall: ZoneTileKind = site.type === 'town' ? 'wall_stone' : 'wall_wood';
+      const pL = rng.int(3, 5);
+      const pR = ZONE_W - 1 - rng.int(3, 5);
+      const pT = rng.int(2, 4);
+      const pB = ZONE_H - 1 - rng.int(2, 4);
+      fillRect(tiles, pL, pT, pR - pL + 1, pB - pT + 1, 'floor_stone');
+      for (let x = pL; x <= pR; x++) {
+        setTile(tiles, x, pT, pWall);
+        setTile(tiles, x, pB, pWall);
+      }
+      for (let y = pT; y <= pB; y++) {
+        setTile(tiles, pL, y, pWall);
+        setTile(tiles, pR, y, pWall);
+      }
+      // Open N/S/E/W gates
+      fillRect(tiles, plazaX, 0, 2, ZONE_H, 'floor_road');
+      fillRect(tiles, 0, plazaY, ZONE_W, 1, 'floor_road');
+    } else {
+      // Forest glade / rocky outpost ring
+      for (let y = 1; y < ZONE_H - 1; y++) {
+        for (let x = 1; x < ZONE_W - 1; x++) {
+          const dist = Math.hypot((x - plazaX) / 1.35, y - plazaY);
+          if (dist > 8.2 && rng.chance(0.55)) {
+            setTile(tiles, x, y, tile.biome === 'highland_crags' ? 'wall_stone' : 'tree');
+          }
+        }
+      }
+      fillRect(tiles, plazaX, plazaY, 2, ZONE_H - plazaY, 'floor_road');
+    }
+
+    // Central plaza stone square + campfire
+    fillRect(tiles, plazaX - 2, plazaY - 1, 5, 4, 'floor_stone');
+    setTile(tiles, plazaX, plazaY, 'campfire');
+    for (let py = plazaY - 2; py <= plazaY + 2; py++) {
+      for (let px = plazaX - 2; px <= plazaX + 2; px++) {
+        forbidden.add(`${px},${py}`);
+      }
+    }
+
+    // Scatter organic trees outside streets
     for (let i = 0; i < 24; i++) {
       const tx = rng.int(1, ZONE_W - 2);
       const ty = rng.int(1, ZONE_H - 2);
-      if (getTile(tiles, tx, ty) === baseFloor && Math.abs(tx - 13) > 5) {
+      if (getTile(tiles, tx, ty) === baseFloor && !forbidden.has(`${tx},${ty}`)) {
         setTile(tiles, tx, ty, 'tree');
       }
     }
 
-    const wallMat: ZoneTileKind = site.type === 'town' ? 'wall_stone' : 'wall_wood';
-    // Tavern & Inn (North-West)
-    buildBuilding(tiles, 4, 2, 7, 5, wallMat, 'floor_wood', 's', hasWarScars && rng.chance(0.35), rng);
-    props.push({ id: `inn_${site.id}`, kind: 'inn_bed', x: 6, y: 4, label: '旅店休整（療傷回血）', used: false });
+    const wallMat: ZoneTileKind = site.type === 'town' ? (rng.chance(0.6) ? 'wall_stone' : 'wall_wood') : 'wall_wood';
+    const bBounds =
+      settleArchetype === 'palisade'
+        ? { minX: 6, maxX: ZONE_W - 7, minY: 5, maxY: ZONE_H - 6 }
+        : { minX: 2, maxX: ZONE_W - 3, minY: 2, maxY: ZONE_H - 3 };
 
-    // Market House (North-East)
-    buildBuilding(tiles, 17, 2, 7, 5, wallMat, 'floor_wood', 's');
-    props.push({ id: `market_${site.id}`, kind: 'market_stall', x: 20, y: 4, label: '市集貨攤（買賣與走私）', used: false });
+    const extraHouses = site.type === 'town' ? rng.int(3, 5) : site.type === 'village' ? rng.int(2, 3) : 1;
+    const settleSpecs = [
+      { tag: 'inn', minW: 5, maxW: 8, minH: 4, maxH: 6, wall: wallMat, floor: 'floor_wood' as ZoneTileKind },
+      { tag: 'market', minW: 5, maxW: 8, minH: 4, maxH: 6, wall: wallMat, floor: 'floor_wood' as ZoneTileKind },
+      ...Array.from({ length: extraHouses }, (_, idx) => ({
+        tag: `house_${idx}`,
+        minW: 4,
+        maxW: 7,
+        minH: 4,
+        maxH: 5,
+        wall: rng.chance(0.35) ? 'wall_stone' as ZoneTileKind : 'wall_wood' as ZoneTileKind,
+        floor: 'floor_wood' as ZoneTileKind,
+      })),
+    ];
 
-    // Bounty Board in Plaza
-    props.push({ id: `bounty_${site.id}`, kind: 'bounty_board', x: 15, y: 8, label: '城鎮懸賞板', used: false });
-
-    // Extra villager houses (South-West & South-East)
-    if (site.type !== 'outpost') {
-      buildBuilding(tiles, 5, 12, 6, 4, 'wall_wood', 'floor_wood', 'n', hasWarScars, rng);
-      buildBuilding(tiles, 17, 12, 6, 4, 'wall_wood', 'floor_wood', 'n');
+    const placedRooms: PlacedRoom[] = [];
+    for (const spec of rng.shuffle(settleSpecs)) {
+      tryPlaceProceduralRoom(
+        tiles,
+        rng,
+        placedRooms,
+        bBounds,
+        { ...spec, ruined: hasWarScars && rng.chance(0.4) },
+        plazaX,
+        plazaY,
+        forbidden,
+      );
     }
 
-    playerX = 14;
-    playerY = 11;
-    occupied.add(`${playerX},${playerY}`);
-    props.forEach((p) => occupied.add(`${p.x},${p.y}`));
+    const getSpot = (tag: string) => {
+      const rm = placedRooms.find((r) => r.tag === tag);
+      if (rm) return { x: rm.cx, y: rm.cy };
+      return findOpenSpotNear(tiles, plazaX + rng.int(-5, 5), plazaY + rng.int(-4, 4), occupied);
+    };
+
+    const innPt = getSpot('inn');
+    props.push({ id: `inn_${site.id}`, kind: 'inn_bed', x: innPt.x, y: innPt.y, label: '旅店休整（療傷回血）', used: false });
+    occupied.add(`${innPt.x},${innPt.y}`);
+    mustReachTargets.push({ x: innPt.x, y: innPt.y });
+
+    const mktPt = getSpot('market');
+    props.push({ id: `market_${site.id}`, kind: 'market_stall', x: mktPt.x, y: mktPt.y, label: '市集貨攤（買賣與走私）', used: false });
+    occupied.add(`${mktPt.x},${mktPt.y}`);
+    mustReachTargets.push({ x: mktPt.x, y: mktPt.y });
+
+    const bountyPt = findOpenSpotNear(tiles, plazaX + 2, plazaY, occupied);
+    props.push({ id: `bounty_${site.id}`, kind: 'bounty_board', x: bountyPt.x, y: bountyPt.y, label: '城鎮懸賞板', used: false });
+    mustReachTargets.push({ x: bountyPt.x, y: bountyPt.y });
+
+    // Occasional procedural town lore tablet or secret cellar!
+    const bonusHouse = placedRooms.find((r) => r.tag === 'house_0');
+    if (bonusHouse && rng.chance(0.55)) {
+      const pid = `prop_town_extra_${site.id}`;
+      props.push({
+        id: pid,
+        kind: rng.chance(0.5) ? 'lore_tablet' : 'chest',
+        x: bonusHouse.cx,
+        y: bonusHouse.cy,
+        label: rng.chance(0.5) ? '聚落古老記事碑' : '民宅儲物箱',
+        used: Boolean(world.usedZonePropIds[pid]),
+      });
+      occupied.add(`${bonusHouse.cx},${bonusHouse.cy}`);
+    }
+
+    const spawnSpot = findOpenSpotNear(tiles, plazaX, plazaY + 1, occupied);
+    playerX = spawnSpot.x;
+    playerY = spawnSpot.y;
 
     const npcs = getSiteNpcs(world, site);
-    const homeSpots = [
-      { x: 8, y: 5 },
-      { x: 19, y: 5 },
-      { x: 12, y: 10 },
-      { x: 18, y: 13 },
-    ];
     npcs.forEach((npc, i) => {
       if (!npc.alive) return;
-      const spot = findOpenSpotNear(tiles, homeSpots[i]?.x ?? 12, homeSpots[i]?.y ?? 9, occupied);
+      const rm = placedRooms[i % Math.max(1, placedRooms.length)];
+      const spot = findOpenSpotNear(
+        tiles,
+        rm ? rm.cx : plazaX + rng.int(-3, 3),
+        rm ? rm.cy : plazaY + rng.int(-2, 2),
+        occupied,
+      );
       actors.push({
         id: `actor_${npc.id}`,
         kind: 'npc',
@@ -576,18 +1162,32 @@ export function generateLocalZone(
       scatterWarScars(tiles, props, rng, underSiege ? 1.5 : 0.9, zoneKey, world.usedZonePropIds);
     }
   }
-  // ==================== CASE D: SURFACE DUNGEON ENTRANCE / RUINED KEEP ====================
+  // ==================== CASE D: PROCEDURAL SURFACE DUNGEON ENTRANCE / RUINED KEEP ====================
   else if (site && SITE_TYPE_LABELS[site.type].category === 'dungeon') {
-    // Outdoor ruined entrance courtyard + visible archway building + stairs_down into Floor 1!
-    for (let i = 0; i < 28; i++) {
-      setTile(tiles, rng.int(1, ZONE_W - 2), rng.int(1, ZONE_H - 2), rng.chance(0.5) ? 'rubble' : 'tree');
+    for (let i = 0; i < 36; i++) {
+      setTile(tiles, rng.int(1, ZONE_W - 2), rng.int(1, ZONE_H - 2), rng.pick(['rubble', 'tree', 'bones']));
     }
     const wallMat: ZoneTileKind =
       site.type === 'arcane_spire' ? 'wall_chrome' : site.type === 'ruined_keep' ? 'wall_ruined' : 'wall_stone';
-    buildBuilding(tiles, 8, 4, 12, 8, wallMat, 'floor_dungeon', 's', site.type === 'ruined_keep', rng);
-    setTile(tiles, 14, 7, 'stairs_down');
-    fillRect(tiles, 13, 12, 2, 6, 'floor_road');
-    setTile(tiles, 12, 11, 'campfire');
+    const rw = rng.int(9, 15);
+    const rh = rng.int(6, 10);
+    const rx = rng.int(4, ZONE_W - rw - 4);
+    const ry = rng.int(3, ZONE_H - rh - 5);
+    const doorSide = rng.pick(['s', 'e', 'w'] as const);
+    const door = buildBuilding(tiles, rx, ry, rw, rh, wallMat, 'floor_dungeon', doorSide, site.type === 'ruined_keep' || rng.chance(0.45), rng);
+
+    const sx = rx + rng.int(2, rw - 3);
+    const sy = ry + rng.int(2, rh - 3);
+    setTile(tiles, sx, sy, 'stairs_down');
+    mustReachTargets.push({ x: sx, y: sy, exact: true });
+
+    // Optional ruined satellite tower next to dungeon entrance
+    if (rng.chance(0.6)) {
+      const sideX = rx > 10 ? 2 : ZONE_W - 8;
+      buildBuilding(tiles, sideX, rng.int(3, ZONE_H - 8), 5, 5, wallMat, 'floor_stone', rx > 10 ? 'e' : 'w', true, rng);
+    }
+
+    setTile(tiles, Math.max(1, door.outX - 1), Math.max(1, door.outY), 'campfire');
 
     if (site.type === 'ruined_keep' || hasWarScars) {
       scatterWarScars(tiles, props, rng, 1.5, zoneKey, world.usedZonePropIds);
@@ -595,65 +1195,93 @@ export function generateLocalZone(
 
     const guardId = `actor_surface_${zoneKey}`;
     if (!world.clearedZoneActorIds[guardId]) {
+      const gp = findOpenSpotNear(tiles, rx + Math.floor(rw / 2), ry + Math.floor(rh / 2), occupied);
       actors.push({
         id: guardId,
         kind: 'enemy',
         name: `${site.name}外圍哨衛`,
-        x: 14,
-        y: 9,
+        x: gp.x,
+        y: gp.y,
         enemyCategory: 'dungeon',
         enemyTier: 2,
-        homeX: 14,
-        homeY: 9,
+        homeX: gp.x,
+        homeY: gp.y,
         wanderRadius: 3,
         alive: true,
       });
     }
-    playerX = 14;
-    playerY = 15;
+    const sp = findOpenSpotNear(tiles, door.outX, Math.min(ZONE_H - 2, door.outY + 2), occupied);
+    playerX = sp.x;
+    playerY = sp.y;
   }
-  // ==================== CASE E: LANDMARKS (SHRINE / ANCESTOR TOMB / TITAN LAIR / BATTLEFIELD / CORRUPTED) ====================
+  // ==================== CASE E: PROCEDURAL LANDMARKS (SHRINE / TOMB / TITAN LAIR / BATTLEFIELD / CORRUPTED) ====================
   else if (site) {
     if (site.type === 'shrine') {
-      buildBuilding(tiles, 9, 4, 10, 9, 'wall_stone', 'floor_stone', 's');
+      const rw = rng.int(8, 13);
+      const rh = rng.int(7, 10);
+      const rx = rng.int(5, ZONE_W - rw - 5);
+      const ry = rng.int(3, ZONE_H - rh - 5);
+      const door = buildBuilding(tiles, rx, ry, rw, rh, rng.chance(0.4) ? 'wall_chrome' : 'wall_stone', 'floor_stone', rng.pick(['s', 'e', 'w']), false, rng);
+      const ax = rx + Math.floor(rw / 2);
+      const ay = ry + Math.floor(rh / 2);
       props.push({
         id: `shrine_${site.id}`,
         kind: 'shrine_altar',
-        x: 14,
-        y: 7,
+        x: ax,
+        y: ay,
         label: site.name,
         used: false,
         deityId: site.deityId,
       });
+      mustReachTargets.push({ x: ax, y: ay });
+      const sp = findOpenSpotNear(tiles, door.outX, Math.min(ZONE_H - 2, door.outY + 2), occupied);
+      playerX = sp.x;
+      playerY = sp.y;
     } else if (site.type === 'ancestor_tomb') {
-      buildBuilding(tiles, 9, 4, 10, 9, 'wall_stone', 'floor_dungeon', 's');
-      setTile(tiles, 11, 7, 'campfire');
-      setTile(tiles, 17, 7, 'campfire');
+      const rw = rng.int(9, 13);
+      const rh = rng.int(7, 10);
+      const rx = rng.int(5, ZONE_W - rw - 5);
+      const ry = rng.int(3, ZONE_H - rh - 5);
+      const door = buildBuilding(tiles, rx, ry, rw, rh, 'wall_stone', 'floor_dungeon', 's');
+      const ax = rx + Math.floor(rw / 2);
+      const ay = ry + Math.floor(rh / 2);
+      setTile(tiles, rx + 2, ay, 'campfire');
+      setTile(tiles, rx + rw - 3, ay, 'campfire');
       props.push({
         id: `sarc_${site.id}`,
         kind: 'sarcophagus',
-        x: 14,
-        y: 7,
+        x: ax,
+        y: ay,
         label: `${site.name}・先祖石棺`,
         used: Boolean(siteState?.artifactLooted),
         ancestorHeroId: site.heroId,
       });
+      mustReachTargets.push({ x: ax, y: ay });
+      playerX = door.outX;
+      playerY = Math.min(ZONE_H - 2, door.outY + 2);
     } else if (site.type === 'hero_monument') {
-      fillRect(tiles, 10, 5, 8, 8, 'floor_stone');
+      const cx = rng.int(10, ZONE_W - 11);
+      const cy = rng.int(6, ZONE_H - 8);
+      fillRect(tiles, cx - 4, cy - 3, 9, 7, 'floor_stone');
       props.push({
         id: `mon_${site.id}`,
         kind: 'monument_pillar',
-        x: 14,
-        y: 8,
+        x: cx,
+        y: cy,
         label: site.name,
         used: false,
       });
+      mustReachTargets.push({ x: cx, y: cy });
+      playerX = cx;
+      playerY = Math.min(ZONE_H - 2, cy + 5);
     } else if (site.type === 'titan_lair') {
       fillRect(tiles, 0, 0, ZONE_W, ZONE_H, 'floor_ash');
-      for (let i = 0; i < 38; i++) {
+      for (let i = 0; i < 48; i++) {
         setTile(tiles, rng.int(1, ZONE_W - 2), rng.int(1, ZONE_H - 2), rng.pick(['bones', 'crater', 'wall_ruined', 'rubble']));
       }
-      fillRect(tiles, 8, 4, 12, 9, 'floor_ash');
+      const cx = rng.int(10, ZONE_W - 11);
+      const cy = rng.int(6, ZONE_H - 8);
+      fillRect(tiles, cx - 5, cy - 3, 11, 7, 'floor_ash');
       const beast = world.mythos.titans.find((t) => t.id === site.beastId);
       const bActorId = `actor_titan_${site.beastId}`;
       if (beast && beast.status !== 'slain' && !world.clearedZoneActorIds[bActorId]) {
@@ -661,22 +1289,30 @@ export function generateLocalZone(
           id: bActorId,
           kind: 'enemy',
           name: `${beast.name}（${beast.epithet}）`,
-          x: 14,
-          y: 7,
+          x: cx,
+          y: cy,
           enemyCategory: 'forgotten_beast',
           enemyTier: 4,
           enemyMaterial: beast.material,
           beastId: beast.id,
           isBoss: true,
-          homeX: 14,
-          homeY: 7,
+          homeX: cx,
+          homeY: cy,
           wanderRadius: 4,
           alive: true,
         });
       }
+      playerX = cx;
+      playerY = ZONE_H - 3;
     } else if (site.type === 'corrupted_citadel') {
       fillRect(tiles, 0, 0, ZONE_W, ZONE_H, 'floor_rift');
-      buildBuilding(tiles, 7, 3, 14, 10, 'wall_chrome', 'floor_rift', 's', true, rng);
+      const rw = rng.int(11, 16);
+      const rh = rng.int(8, 11);
+      const rx = rng.int(4, ZONE_W - rw - 4);
+      const ry = rng.int(3, ZONE_H - rh - 5);
+      const door = buildBuilding(tiles, rx, ry, rw, rh, 'wall_chrome', 'floor_rift', 's', true, rng);
+      const cx = rx + Math.floor(rw / 2);
+      const cy = ry + Math.floor(rh / 2);
       const fallen = world.ancestors.find((a) => a.id === site.heroId);
       const fActorId = `actor_corrupted_${site.heroId}`;
       if (fallen && !world.clearedZoneActorIds[fActorId]) {
@@ -684,20 +1320,21 @@ export function generateLocalZone(
           id: fActorId,
           kind: 'enemy',
           name: `墮落先祖・${fallen.name}`,
-          x: 14,
-          y: 7,
+          x: cx,
+          y: cy,
           enemyCategory: 'fallen_hero',
           enemyTier: 3,
           fallenHeroId: fallen.id,
           isBoss: true,
-          homeX: 14,
-          homeY: 7,
+          homeX: cx,
+          homeY: cy,
           wanderRadius: 3,
           alive: true,
         });
       }
+      playerX = door.outX;
+      playerY = Math.min(ZONE_H - 2, door.outY + 2);
     } else {
-      // Battlefield! Dense dramatic war ruins, craters, bones, banners & war caches!
       fillRect(tiles, 0, 0, ZONE_W, ZONE_H, 'floor_ash');
       scatterWarScars(tiles, props, rng, 2.2, zoneKey, world.usedZonePropIds);
       const scavId = `actor_bf_${zoneKey}`;
@@ -706,19 +1343,19 @@ export function generateLocalZone(
           id: scavId,
           kind: 'enemy',
           name: '古戰場啃骨魔獸',
-          x: 14,
-          y: 8,
+          x: Math.floor(ZONE_W / 2),
+          y: Math.floor(ZONE_H / 2),
           enemyCategory: 'biome',
           enemyTier: 2,
-          homeX: 14,
-          homeY: 8,
+          homeX: Math.floor(ZONE_W / 2),
+          homeY: Math.floor(ZONE_H / 2),
           wanderRadius: 4,
           alive: true,
         });
       }
+      playerX = Math.floor(ZONE_W / 2);
+      playerY = ZONE_H - 3;
     }
-    playerX = 14;
-    playerY = 15;
   }
   // ==================== CASE F: WALKABLE WILDERNESS / ACTIVE WAR FRONT ====================
   else {
@@ -808,15 +1445,15 @@ export function generateLocalZone(
       }
     }
 
-    playerX = 14;
-    playerY = 9;
+    playerX = Math.floor(ZONE_W / 2);
+    playerY = Math.floor(ZONE_H / 2);
   }
 
   // If actively under siege on a settlement, spawn siege vanguard troops right outside the south/east gates!
   if (underSiege && depth === 0 && site && SITE_TYPE_LABELS[site.type].category === 'settlement') {
     const siegeId = `actor_siege_${site.id}_${world.year}`;
     if (!world.clearedZoneActorIds[siegeId]) {
-      const sp = findOpenSpotNear(tiles, 14, ZONE_H - 2, occupied);
+      const sp = findOpenSpotNear(tiles, Math.floor(ZONE_W / 2), ZONE_H - 2, occupied);
       actors.push({
         id: siegeId,
         kind: 'enemy',
@@ -838,15 +1475,15 @@ export function generateLocalZone(
   if (depth === 0 && entryFrom) {
     if (entryFrom === 'w') {
       playerX = 1;
-      playerY = 9;
+      playerY = Math.floor(ZONE_H / 2);
     } else if (entryFrom === 'e') {
       playerX = ZONE_W - 2;
-      playerY = 9;
+      playerY = Math.floor(ZONE_H / 2);
     } else if (entryFrom === 'n') {
-      playerX = 14;
+      playerX = Math.floor(ZONE_W / 2);
       playerY = 1;
     } else if (entryFrom === 's') {
-      playerX = 14;
+      playerX = Math.floor(ZONE_W / 2);
       playerY = ZONE_H - 2;
     }
     const safe = findOpenSpotNear(tiles, playerX, playerY, new Set());
@@ -854,9 +1491,20 @@ export function generateLocalZone(
     playerY = safe.y;
   }
 
-  // Ensure player tile is walkable
+  // Ensure player tile is walkable & self-heal connectivity to EVERY core facility/stairs!
   if (isZoneTileSolid(getTile(tiles, playerX, playerY))) {
     setTile(tiles, playerX, playerY, baseFloor);
+  }
+  if (mustReachTargets.length > 0) {
+    const propCoords = new Set(props.map((p) => `${p.x},${p.y}`));
+    ensureTargetsReachable(
+      tiles,
+      playerX,
+      playerY,
+      mustReachTargets,
+      depth >= 1 ? baseFloor : 'floor_road',
+      propCoords,
+    );
   }
   occupied.add(`${playerX},${playerY}`);
 
@@ -888,13 +1536,13 @@ export function generateLocalZone(
 
   const subtitle =
     depth >= 1
-      ? `火把深潛中（${depth}/${maxDepth} 層）｜撞擊寶箱・碑文・怪物互動`
+      ? `火把深潛中（${depth}/${maxDepth} 層）｜點目標自動尋路至身旁互動`
       : hasWarScars
         ? underSiege
-          ? '【圍城戰火中！】城外遍布攻城敵軍與燃燒彈坑'
-          : '【戰後遺跡】此地留有斷壁殘垣、焦土彈坑與戰爭痕跡'
+          ? `【${styleTag || '圍城戰火中'}】城外遍布攻城敵軍與燃燒彈坑`
+          : `【${styleTag ? `${styleTag}・` : ''}戰後遺跡】留有斷壁殘垣、焦土彈坑與軍資箱`
         : site
-          ? `${SITE_TYPE_LABELS[site.type].name}｜居民自由走動・撞擊 NPC 或設施互動`
+          ? `${SITE_TYPE_LABELS[site.type].name}${styleTag ? `【${styleTag}】` : ''}｜居民自由走動・點擊目標即自動尋路`
           : '走出邊界可無縫踏入相鄰荒野・按 [M] 切換大世界';
 
   const zone: LocalZoneState = {
@@ -1366,82 +2014,85 @@ export function findLocalZonePath(
     };
   }
 
-  // Build blocked tile lookup (actors & interactive props block walking through them)
-  const blocked = new Set<string>();
-  for (const a of zone.actors) {
-    if (a.alive && a.kind !== 'companion') {
-      blocked.add(`${a.x},${a.y}`);
+  // Build blocked tile lookup (props & enemies always block; friendly NPCs avoided first with fallback if one blocks a 1-tile doorway)
+  const buildBlocked = (includeFriendlyNpcs: boolean) => {
+    const set = new Set<string>();
+    for (const a of zone.actors) {
+      if (!a.alive || a.kind === 'companion') continue;
+      if (a.kind === 'npc' && !includeFriendlyNpcs) continue;
+      set.add(`${a.x},${a.y}`);
     }
-  }
-  for (const p of zone.props) {
-    if (isPropInteractive(p)) {
-      blocked.add(`${p.x},${p.y}`);
+    for (const p of zone.props) {
+      if (isPropInteractive(p)) {
+        set.add(`${p.x},${p.y}`);
+      }
     }
-  }
-
-  const isPassable = (x: number, y: number): boolean => {
-    if (!inBounds(x, y, zone.width, zone.height)) return false;
-    if (x === zone.playerX && y === zone.playerY) return true;
-    const idx = tileIndex(x, y, zone.width);
-    if (zone.depth >= 1 && !zone.explored[idx]) return false;
-    const tk = zone.tiles[idx];
-    if (isZoneTileSolid(tk) && tk !== 'door_closed') return false;
-    if (blocked.has(`${x},${y}`)) return false;
-    return true;
+    return set;
   };
 
-  // Standard 4-way BFS
+  const runBfs = (includeFriendlyNpcs: boolean): number[] | null => {
+    const blocked = buildBlocked(includeFriendlyNpcs);
+    const w = zone.width;
+    const h = zone.height;
+    const parent = new Int32Array(w * h).fill(-1);
+    const visited = new Uint8Array(w * h);
+    const startIdx = tileIndex(zone.playerX, zone.playerY, w);
+    visited[startIdx] = 1;
+
+    const queue: number[] = [startIdx];
+    let qHead = 0;
+    let goalIdx = -1;
+
+    const dirs: Array<[number, number]> = [
+      [0, -1],
+      [1, 0],
+      [0, 1],
+      [-1, 0],
+    ];
+
+    while (qHead < queue.length) {
+      const cur = queue[qHead++];
+      const cx = cur % w;
+      const cy = Math.floor(cur / w);
+
+      const dist = Math.abs(cx - targetX) + Math.abs(cy - targetY);
+      if (stopAdjacent ? dist === 1 : dist === 0) {
+        goalIdx = cur;
+        break;
+      }
+
+      for (const [dx, dy] of dirs) {
+        const nx = cx + dx;
+        const ny = cy + dy;
+        if (!inBounds(nx, ny, w, h)) continue;
+        const nIdx = tileIndex(nx, ny, w);
+        if (visited[nIdx]) continue;
+        if (zone.depth >= 1 && !zone.explored[nIdx]) continue;
+        const tk = zone.tiles[nIdx];
+        if (isZoneTileSolid(tk) && tk !== 'door_closed') continue;
+        if (blocked.has(`${nx},${ny}`)) continue;
+        visited[nIdx] = 1;
+        parent[nIdx] = cur;
+        queue.push(nIdx);
+      }
+    }
+
+    if (goalIdx === -1) return null;
+    const indices: number[] = [];
+    let trace = goalIdx;
+    while (trace !== startIdx && trace !== -1) {
+      indices.push(trace);
+      trace = parent[trace];
+    }
+    indices.reverse();
+    return indices;
+  };
+
   const w = zone.width;
-  const h = zone.height;
-  const parent = new Int32Array(w * h).fill(-1);
-  const visited = new Uint8Array(w * h);
-  const startIdx = tileIndex(zone.playerX, zone.playerY, w);
-  visited[startIdx] = 1;
+  const indices = runBfs(true) ?? runBfs(false);
+  if (!indices) return null;
 
-  const queue: number[] = [startIdx];
-  let qHead = 0;
-  let goalIdx = -1;
-
-  const dirs: Array<[number, number]> = [
-    [0, -1],
-    [1, 0],
-    [0, 1],
-    [-1, 0],
-  ];
-
-  while (qHead < queue.length) {
-    const cur = queue[qHead++];
-    const cx = cur % w;
-    const cy = Math.floor(cur / w);
-
-    const dist = Math.abs(cx - targetX) + Math.abs(cy - targetY);
-    if (stopAdjacent ? dist === 1 : dist === 0) {
-      goalIdx = cur;
-      break;
-    }
-
-    for (const [dx, dy] of dirs) {
-      const nx = cx + dx;
-      const ny = cy + dy;
-      if (!inBounds(nx, ny, w, h)) continue;
-      const nIdx = tileIndex(nx, ny, w);
-      if (visited[nIdx]) continue;
-      if (!isPassable(nx, ny)) continue;
-      visited[nIdx] = 1;
-      parent[nIdx] = cur;
-      queue.push(nIdx);
-    }
-  }
-
-  if (goalIdx === -1) return null;
-
-  const steps: Array<{ x: number; y: number }> = [];
-  let trace = goalIdx;
-  while (trace !== startIdx && trace !== -1) {
-    steps.push({ x: trace % w, y: Math.floor(trace / w) });
-    trace = parent[trace];
-  }
-  steps.reverse();
+  const steps = indices.map((idx) => ({ x: idx % w, y: Math.floor(idx / w) }));
 
   return {
     steps,

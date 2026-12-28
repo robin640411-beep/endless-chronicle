@@ -8,13 +8,14 @@ import { useGameStore } from '../store/gameStore';
 import { APP_BUILD_ID } from '../store/persistence';
 import { RaceCrest } from './RaceCrest';
 
-const SAMPLE_SEEDS = [
-  'SALT-SPORE-2026',
-  'QUD-CHRONICLE-88',
-  'KENKU-CRYPT-404',
-  'LIZARD-MIRE-777',
-  'HOLLOW-OATH-99',
-];
+const SEED_PREFIXES = ['SALT', 'QUD', 'ASH', 'BRONZE', 'SPORE', 'RIFT', 'IRON', 'STAR'];
+
+function createRandomSeed(): string {
+  const prefix = SEED_PREFIXES[Math.floor(Math.random() * SEED_PREFIXES.length)];
+  const token = Math.random().toString(36).slice(2, 6).toUpperCase();
+  const num = Math.floor(Math.random() * 90 + 10);
+  return `${prefix}-${token}-${num}`;
+}
 
 export function GenesisScreen() {
   const startNewWorld = useGameStore((s) => s.startNewWorld);
@@ -22,7 +23,7 @@ export function GenesisScreen() {
   const updateResetNotice = useGameStore((s) => s.updateResetNotice);
   const dismissUpdateResetNotice = useGameStore((s) => s.dismissUpdateResetNotice);
 
-  const [seed, setSeed] = useState(SAMPLE_SEEDS[0]);
+  const [seed, setSeed] = useState(() => createRandomSeed());
   const [preHistoryYears, setPreHistoryYears] = useState<number>(200);
   const [heroName, setHeroName] = useState('');
   const [race, setRace] = useState<RaceId>('dwarf');
@@ -223,9 +224,7 @@ export function GenesisScreen() {
                   />
                   <button
                     type="button"
-                    onClick={() =>
-                      setSeed(`SALT-${Math.random().toString(36).slice(2, 7).toUpperCase()}-${Math.floor(Math.random() * 90 + 10)}`)
-                    }
+                    onClick={() => setSeed(createRandomSeed())}
                     className="px-3 py-2 border border-teal-500/40 bg-[#040d11] hover:border-lime-400 text-teal-300 hover:text-lime-300 cursor-pointer"
                     title="隨機種子"
                   >

@@ -2,6 +2,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../../App';
+import { findLocalZonePath } from '../../engine/zoneGen';
 import { useGameStore } from '../../store/gameStore';
 
 // Mock Canvas 2D context cleanly in jsdom
@@ -113,13 +114,15 @@ describe('End-to-End UI Flow (Genesis -> NPC -> Tavern -> Legends -> Succession)
         if (!s.world?.localZone) return s;
         const forge = s.world.localZone.props.find((p) => p.kind === 'forge');
         if (!forge) return s;
+        const plan = findLocalZonePath(s.world.localZone, forge.x, forge.y);
+        const adj = plan?.steps[plan.steps.length - 1] ?? { x: forge.x + 1, y: forge.y };
         return {
           world: {
             ...s.world,
             localZone: {
               ...s.world.localZone,
-              playerX: forge.x + 1,
-              playerY: forge.y,
+              playerX: adj.x,
+              playerY: adj.y,
             },
           },
         };

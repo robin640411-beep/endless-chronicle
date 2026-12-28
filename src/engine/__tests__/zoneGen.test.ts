@@ -300,4 +300,43 @@ describe('Caves of Qud 4-Way Walkable Zones, Wandering NPCs, War Ruins & Bump-to
       expect(pPlan, `Citadel facility ${kind} must be reachable`).not.toBeNull();
     }
   });
+
+  it('generates genuinely distinct procedural castle layouts across 10 different seeds with 100% facility & stairs reachability', () => {
+    const layoutFingerprints = new Set<string>();
+    const forgePositions = new Set<string>();
+    const stylesSeen = new Set<string>();
+
+    for (let i = 0; i < 10; i++) {
+      const w = createNewWorld({
+        seed: `PROC-ARCH-SEED-${i * 77 + 13}`,
+        heroName: '探險者',
+        race: 'human',
+        classId: 'vanguard',
+        weaponFamily: 'sword',
+      });
+      const z = w.localZone!;
+      layoutFingerprints.add(z.tiles.join(','));
+      const styleMatch = z.subtitle.match(/【([^】]+)】/);
+      if (styleMatch) stylesSeen.add(styleMatch[1]);
+
+      for (const kind of ['forge', 'inn_bed', 'market_stall', 'bounty_board'] as const) {
+        const prop = z.props.find((p) => p.kind === kind)!;
+        expect(prop).toBeDefined();
+        if (kind === 'forge') forgePositions.add(`${prop.x},${prop.y}`);
+        const plan = findLocalZonePath(z, prop.x, prop.y);
+        expect(plan, `Seed ${i}: ${kind} must be reachable via 4-way BFS`).not.toBeNull();
+      }
+
+      const stairsIdx = z.tiles.indexOf('stairs_down');
+      expect(stairsIdx).toBeGreaterThanOrEqual(0);
+      const sx = stairsIdx % z.width;
+      const sy = Math.floor(stairsIdx / z.width);
+      expect(findLocalZonePath(z, sx, sy), `Seed ${i}: stairs_down must be reachable`).not.toBeNull();
+    }
+
+    // All 10 seeds must generate unique floorplans, varied Forge locations, and multiple fortress archetypes!
+    expect(layoutFingerprints.size).toBe(10);
+    expect(forgePositions.size).toBeGreaterThanOrEqual(6);
+    expect(stylesSeen.size).toBeGreaterThanOrEqual(2);
+  });
 });
