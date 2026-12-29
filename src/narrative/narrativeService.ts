@@ -10,7 +10,7 @@ export async function enhanceNarrativeWithAi(
   settings: NarrativeSettings,
 ): Promise<NarrativeResult> {
   const offline = renderOfflineNarrative(snapshot);
-  if (settings.mode !== 'ai') {
+  if (settings.mode !== 'ai' || globalThis.location?.protocol === 'file:') {
     return offline;
   }
 
@@ -48,6 +48,7 @@ export async function enhanceNarrativeWithAi(
 }
 
 export async function checkAiProxyStatus(): Promise<{ available: boolean; hasServerKey: boolean; model?: string }> {
+  if (globalThis.location?.protocol === 'file:') return { available: false, hasServerKey: false };
   try {
     const res = await fetch('/api/narrate', { method: 'GET' });
     if (!res.ok) return { available: false, hasServerKey: false };

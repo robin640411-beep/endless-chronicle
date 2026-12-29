@@ -80,7 +80,7 @@ describe('End-to-End UI Flow (Genesis -> NPC -> Tavern -> Legends -> Succession)
     expect(container.textContent).toContain('200 年遠古大事記');
     clickButtonByText(container, '展開第 1 世代冒險');
 
-    // 3. Main 3-Column Game Screen
+    // 3. Mobile-Only Vertical Game Screen (Zero D-Pad, One-Tap Explore Dock, Pure Traditional Chinese)
     const world = useGameStore.getState().world!;
     expect(world).not.toBeNull();
     expect(world.hero.race).toBe('kenku');
@@ -88,24 +88,27 @@ describe('End-to-End UI Flow (Genesis -> NPC -> Tavern -> Legends -> Succession)
     expect(world.hero.weapon.weaponFamily).toBe('axe');
     expect(container.textContent).toContain('個人命願');
     expect(container.textContent).toContain('住民交談');
-    expect(container.textContent).toContain('古地圖');
+    expect(container.textContent).toContain('探索地圖');
     expect(container.textContent).toContain('英雄行囊');
-    expect(container.textContent).toContain('[M] 大世界地圖');
-    expect(container.querySelector('button[aria-label="向上移動"]')).not.toBeNull();
+    expect(container.textContent).toContain('大世界地圖');
+    expect(container.textContent).toContain('一鍵探索');
+    expect(container.textContent).toContain('導覽前往');
+    // Strictly ZERO D-Pad directional buttons!
+    expect(container.querySelector('button[aria-label="向上移動"]')).toBeNull();
     expect(world.viewMode).toBe('local');
     expect(world.localZone).not.toBeNull();
+    expect(world.localZone!.width).toBe(56);
+    expect(world.localZone!.height).toBe(40);
+    expect(world.localZone!.buildings.length).toBeGreaterThanOrEqual(6);
 
-    // 3b. Test 4-way Caves-of-Qud D-Pad walking inside the castle & switching to Overworld and back
-    const startY = world.localZone!.playerY;
-    const upBtn = container.querySelector('button[aria-label="向上移動"]') as HTMLButtonElement;
-    act(() => {
-      upBtn.click();
-    });
-    expect(useGameStore.getState().world!.localZone!.playerY).toBeLessThanOrEqual(startY);
+    // 3b. Test One-Tap Directory Sheet + Overworld <-> Local toggle cleanly
+    clickButtonByText(container, '導覽前往');
+    expect(container.textContent).toContain('區域導覽：');
+    clickButtonByText(container, '導覽前往');
 
-    clickButtonByText(container, '[M] 大世界地圖');
+    clickButtonByText(container, '大世界地圖');
     expect(useGameStore.getState().world!.viewMode).toBe('overworld');
-    clickButtonByText(container, '[Enter] 踏入此區內部');
+    clickButtonByText(container, '踏入此區');
     expect(useGameStore.getState().world!.viewMode).toBe('local');
 
     // 3c. Verify Contextual Nearby Interact Bar appears when standing adjacent to Forge & opens Services tab!
@@ -141,22 +144,24 @@ describe('End-to-End UI Flow (Genesis -> NPC -> Tavern -> Legends -> Succession)
 
     // 5. Tavern Recruit named companion & accept bounty
     clickButtonByText(container, '懸賞酒館');
-    useGameStore.setState((s) => ({
-      world: s.world ? { ...s.world, hero: { ...s.world.hero, gold: 150 } } : null,
-    }));
+    act(() => {
+      useGameStore.setState((s) => ({
+        world: s.world ? { ...s.world, hero: { ...s.world.hero, gold: 150 } } : null,
+      }));
+    });
     clickButtonByText(container, '在酒館招募具名冒險隨從');
     expect(useGameStore.getState().world!.hero.companions.length).toBe(1);
     clickButtonByText(container, '揭榜接單');
 
-    // 6. Open 6-Tab Legends & Bestiary Modal
-    clickButtonByText(container, '編年史＆圖鑑');
+    // 6. Open 6-Tab Legends & Bestiary Modal via bottom tab 世界史書
+    clickButtonByText(container, '世界史書');
     expect(container.textContent).toContain('神話與巨獸');
     clickButtonByText(container, '歷史年表');
     clickButtonByText(container, '勢力與戰爭');
     clickButtonByText(container, '聖物流轉譜');
     clickButtonByText(container, '歷代英雄');
     clickButtonByText(container, '怪物圖鑑');
-    expect(container.textContent).toContain('Tier 4');
+    expect(container.textContent).toContain('4 階');
 
     // Close overlay cleanly
     act(() => {
@@ -164,13 +169,14 @@ describe('End-to-End UI Flow (Genesis -> NPC -> Tavern -> Legends -> Succession)
     });
 
     // 7. Retire Hero -> Succession Modal -> Surviving Companion Heir -> End into Full-Screen Legends Mode!
+    clickButtonByText(container, '英雄行囊');
     clickButtonByText(container, '鑄碑引退');
     expect(container.textContent).toContain('倖存隨從接班');
     expect(container.textContent).toContain('歲月長河推進');
-    clickButtonByText(container, '就此封筆結束本局');
+    clickButtonByText(container, '就此封筆完卷');
     expect(useGameStore.getState().world!.worldMode).toBe('legends');
-    expect(container.textContent).toContain('傳說模式（Legends Mode）');
-    expect(container.textContent).toContain('匯出 Markdown 典藏書');
+    expect(container.textContent).toContain('封筆完卷・傳說模式');
+    expect(container.textContent).toContain('匯出文字典藏書');
 
     act(() => {
       root.unmount();

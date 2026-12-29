@@ -21,6 +21,18 @@ export function getSeasonName(dayOfYear: number): string {
   return '寒霜永夜季';
 }
 
+export function getShichenLabel(hour: number): string {
+  const h = ((Math.floor(hour) % 24) + 24) % 24;
+  if (h < 5) return '深夜';
+  if (h < 7) return '黎明';
+  if (h < 10) return '晨時';
+  if (h < 13) return '午時';
+  if (h < 16) return '午後';
+  if (h < 19) return '黃昏';
+  if (h < 22) return '入夜';
+  return '子夜';
+}
+
 export function addChronicle(
   world: WorldState,
   entry: Omit<ChronicleEntry, 'id' | 'year' | 'eraName' | 'generation'>,
@@ -69,6 +81,28 @@ export interface WorldTickReport {
   worldNews: string[];
 }
 
+export function advanceWorldHours(
+  world: WorldState,
+  hours: number,
+  consumeFood = true,
+): WorldTickReport {
+  const currentHour = typeof world.hourOfDay === 'number' ? world.hourOfDay : 8;
+  const totalHours = currentHour + Math.max(0, hours);
+  const fullDays = Math.floor(totalHours / 24);
+  world.hourOfDay = totalHours % 24;
+
+  if (fullDays <= 0) {
+    return {
+      starved: false,
+      diedOfOldAge: false,
+      diedOfStarvation: false,
+      diedOfCorruption: world.hero.corruption >= 100,
+      worldNews: [],
+    };
+  }
+  return advanceWorldTime(world, fullDays, consumeFood);
+}
+
 export function advanceWorldTime(world: WorldState, days: number, consumeFood = true): WorldTickReport {
   const report: WorldTickReport = {
     starved: false,
@@ -78,7 +112,7 @@ export function advanceWorldTime(world: WorldState, days: number, consumeFood = 
     worldNews: [],
   };
   const rng = createRng(`${world.seed}::sim::${world.totalDaysElapsed}::${days}`);
-  const prevTickBucket = Math.floor(world.totalDaysElapsed / 12);
+  const prevTickBucket = Math.floor(world.totalDaysElapsed / 24);
 
   world.totalDaysElapsed += days;
   world.dayOfYear += days;
@@ -146,8 +180,8 @@ export function advanceWorldTime(world: WorldState, days: number, consumeFood = 
   // Refresh dynamic hero titles
   world.hero.reputation.titles = evaluateDynamicTitles(world.hero);
 
-  // Run living world macro tick every 12 in-game days
-  const nextTickBucket = Math.floor(world.totalDaysElapsed / 12);
+  // Run living world macro tick every 24 in-game days (unhurried epic pacing!)
+  const nextTickBucket = Math.floor(world.totalDaysElapsed / 24);
   if (nextTickBucket > prevTickBucket) {
     const ticks = Math.min(4, nextTickBucket - prevTickBucket);
     for (let t = 0; t < ticks; t++) {

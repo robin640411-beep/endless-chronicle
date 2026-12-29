@@ -17,7 +17,7 @@ import {
 } from '../engine/combat';
 import { descendDelve, extractFromDelve, resolveDelveRoom, startDelve } from '../engine/delve';
 import { buildTileEncounter, resolveEncounterChoice } from '../engine/encounters';
-import { coordKey, hexDistance } from '../engine/hexMath';
+import { coordKey, hexDistance, hexEquals } from '../engine/hexMath';
 import {
   CONSUMABLES,
   SCROLLS,
@@ -45,9 +45,10 @@ import {
 } from '../engine/magicAndEconomy';
 import { getSiteNpcs, performNpcAction, type NpcActionKind } from '../engine/npcs';
 import { RACES } from '../engine/racesAndClasses';
-import { BIOME_INFO, SITE_TYPE_LABELS } from '../engine/regions';
+import { travelHours } from '../engine/travel';
+import { SITE_TYPE_LABELS } from '../engine/regions';
 import { createRng, roll2d6 } from '../engine/rng';
-import { addChronicle, advanceWorldTime, generateTownBounties, pushLog } from '../engine/simulation';
+import { addChronicle, advanceWorldHours, advanceWorldTime, generateTownBounties, pushLog } from '../engine/simulation';
 import type {
   ConsumableId,
   HexCoord,
@@ -91,6 +92,7 @@ function upgradeLegacySave(w: WorldState): WorldState {
   if (!copy.clearedZoneActorIds) copy.clearedZoneActorIds = {};
   if (!copy.usedZonePropIds) copy.usedZonePropIds = {};
   if (!copy.viewMode) copy.viewMode = 'local';
+  if (typeof copy.hourOfDay !== 'number') copy.hourOfDay = 8;
   // Upgrade old tiny 13-tile overworld saves to the grand charted continent automatically!
   if (Object.keys(copy.discovered).length < 100) {
     copy.discovered = chartKnownContinent(
@@ -102,6 +104,8 @@ function upgradeLegacySave(w: WorldState): WorldState {
   }
   if (!copy.localZone) {
     copy.localZone = generateLocalZone(copy, copy.hero.hex, 0);
+  } else if (!copy.localZone.buildings) {
+    copy.localZone.buildings = [];
   }
   return copy;
 }
@@ -328,7 +332,7 @@ export const useGameStore = create<GameStoreState>((set, get) => {
         updateResetNotice: null,
         cameraTarget: { ...next.hero.hex },
         cameraRequestNonce: get().cameraRequestNonce + 1,
-        lastToast: `創世完成！你正身處「${next.localZone?.title ?? next.mythos.worldName}」內部！`,
+        lastToast: null,
       });
       saveWorldToDb(next).catch(() => {});
     },
@@ -340,10 +344,17 @@ export const useGameStore = create<GameStoreState>((set, get) => {
 
     focusCameraOn: (hex) => {
       const current = get().world;
-      if (current && current.viewMode === 'local') {
+      if (!current || current.activeCombat || current.activeDelve || current.activeEncounter) return;
+      if (current.viewMode === 'local') {
+        if (current.localZone?.depth) {
+          set({lastToast:'請先回到地面，再查看大世界地圖。'});
+          return;
+        }
         const next = cloneWorld(current);
         next.viewMode = 'overworld';
-        commit(next, `已切至大世界定位 [${hex.q}, ${hex.r}]`);
+        next.activeNpcId = null;
+        commit(next);
+        set({ lastToast: null });
       }
       set({
         cameraTarget: { ...hex },
@@ -407,8 +418,8 @@ export const useGameStore = create<GameStoreState>((set, get) => {
           RACES[world.hero.race].visionRadius,
         );
 
-        const travelDays = tile.isRoad ? 1 : BIOME_INFO[tile.biome].travelDays;
-        const tick = advanceWorldTime(world, travelDays, true);
+        const hoursSpent = travelHours(tile);
+        const tick = advanceWorldHours(world, hoursSpent, true);
         for (const n of tick.worldNews) {
           pushLog(world, '世界動態', n, 'lore');
         }
@@ -511,6 +522,39 @@ export const useGameStore = create<GameStoreState>((set, get) => {
             commit(world);
             return;
           }
+        }
+        if (prop.kind === 'spring_well') {
+          prop.used = true;
+          world.usedZonePropIds[prop.id] = true;
+          const heal = Math.max(18, Math.round(world.hero.maxHp * 0.65));
+          world.hero.hp = Math.min(world.hero.maxHp, world.hero.hp + heal);
+          world.hero.stamina = world.hero.maxStamina;
+          world.hero.bleeding = 0;
+          world.hero.poisoned = 0;
+          world.hero.corruption = Math.max(0, world.hero.corruption - 12);
+          for (const c of world.hero.companions) {
+            if (c.alive && !c.deserted) c.hp = Math.min(c.maxHp, c.hp + 15);
+          }
+          const msg = `暢飲清冽聖泉：生命回復 ${heal} 點、耐力全滿、驅散流血劇毒並淨化 12 點腐化！`;
+          pushLog(world, '聖泉休整淨化', msg, 'lore');
+          sfx.discover();
+          commit(world, msg);
+          return;
+        }
+        if (prop.kind === 'caravan_crate') {
+          prop.used = true;
+          world.usedZonePropIds[prop.id] = true;
+          const gold = Math.round((26 + rng.int(8, 22)) * RACES[world.hero.race].lootBonus);
+          world.hero.gold += gold;
+          world.hero.consumables.rations += 2;
+          const goodsPool: TradeGoodId[] = ['rare_spice', 'mithril_ore', 'ancient_relic', 'war_provisions'];
+          const pickedGood = rng.pick(goodsPool);
+          world.hero.tradeGoods[pickedGood] = (world.hero.tradeGoods[pickedGood] ?? 0) + 1;
+          const msg = `開啟「${prop.label}」：獲得 ${gold} 金幣、2 份乾糧與 1 箱「${TRADE_GOODS[pickedGood].name}」！`;
+          pushLog(world, '搜刮商隊遺貨', msg, 'lore');
+          sfx.coin();
+          commit(world, msg);
+          return;
         }
         if (prop.kind === 'chest' || prop.kind === 'war_cache') {
           prop.used = true;
@@ -648,33 +692,31 @@ export const useGameStore = create<GameStoreState>((set, get) => {
       const current = get().world;
       if (!current || current.worldMode !== 'adventuring') return;
       if (current.activeCombat || current.activeDelve || current.activeEncounter) return;
-      const world = cloneWorld(current);
-      if (world.viewMode === 'local') {
-        if (world.localZone && world.localZone.depth >= 1) {
-          set({ lastToast: '身處地下城深層時無法直接飛出大世界！請先沿樓梯 [<] 回到地面。' });
-          return;
-        }
-        world.viewMode = 'overworld';
-        world.activeNpcId = null;
-        sfx.discover();
-        commit(world, '已拉遠至無限大世界方格地圖（按 [M] 或「踏入此區」隨時走進建築內部）。');
-        set({ cameraTarget: { ...world.hero.hex }, cameraRequestNonce: get().cameraRequestNonce + 1 });
-      } else {
-        world.viewMode = 'local';
-        world.localZone = generateLocalZone(world, world.hero.hex, 0);
-        sfx.discover();
-        commit(world, `踏入「${world.localZone.title}」內部！`);
+      if (current.viewMode === 'overworld') {
+        get().enterCurrentZone();
+        return;
       }
+      if (current.localZone && current.localZone.depth >= 1) {
+        set({lastToast: '請先沿樓梯回到地面，再查看大世界地圖。'});
+        return;
+      }
+      sfx.discover();
+      get().focusCameraOn(current.hero.hex);
     },
 
     enterCurrentZone: () => {
       const current = get().world;
-      if (!current || current.worldMode !== 'adventuring') return;
+      if (!current || current.worldMode !== 'adventuring' || current.viewMode !== 'overworld' ||
+          current.activeCombat || current.activeDelve || current.activeEncounter) return;
       const world = cloneWorld(current);
       world.viewMode = 'local';
-      world.localZone = generateLocalZone(world, world.hero.hex, 0);
+      // Looking at the atlas should not reset opened doors, locations or fog.
+      // Travel already creates the destination zone when the traveller arrives.
+      if (!world.localZone || !hexEquals(world.localZone.worldHex, world.hero.hex)) {
+        world.localZone = generateLocalZone(world, world.hero.hex, 0);
+      }
       sfx.discover();
-      commit(world, `踏入「${world.localZone.title}」內部！`);
+      commit(world, `踏入「${world.localZone.title}」`);
     },
 
     descendLocalStairs: () => {
@@ -754,8 +796,7 @@ export const useGameStore = create<GameStoreState>((set, get) => {
       world.hero.hex = { ...target };
 
       const tile = getHexTile(world, target.q, target.r);
-      const biome = BIOME_INFO[tile.biome];
-      const travelDays = tile.isRoad ? 1 : biome.travelDays;
+      const hoursSpent = travelHours(tile);
       world.discovered = revealAround(
         world.discovered,
         target,
@@ -775,7 +816,7 @@ export const useGameStore = create<GameStoreState>((set, get) => {
         }
       }
 
-      const tick = advanceWorldTime(world, travelDays, true);
+      const tick = advanceWorldHours(world, hoursSpent, true);
       for (const n of tick.worldNews) {
         pushLog(world, '世界動態', n, 'lore');
       }
@@ -855,7 +896,7 @@ export const useGameStore = create<GameStoreState>((set, get) => {
         if (c.alive && !c.deserted) c.hp = Math.min(c.maxHp, c.hp + 10);
       }
 
-      const tick = advanceWorldTime(world, 2, false);
+      const tick = advanceWorldHours(world, 12, false);
       if (tick.diedOfOldAge) {
         concludeHeroJourney(world, 'aged');
         commit(world, '英雄於營火旁安詳離世。');
@@ -1005,15 +1046,11 @@ export const useGameStore = create<GameStoreState>((set, get) => {
     interactCurrentSite: () => {
       const current = get().world;
       if (!current || current.activeCombat || current.activeDelve || current.activeEncounter) return;
-      const world = cloneWorld(current);
-      if (world.viewMode === 'overworld') {
-        world.viewMode = 'local';
-        world.localZone = generateLocalZone(world, world.hero.hex, 0);
-        sfx.discover();
-        commit(world, `已進入「${world.localZone.title}」內部！`);
+      if (current.viewMode === 'overworld') {
+        get().enterCurrentZone();
         return;
       }
-
+      const world = cloneWorld(current);
       const tile = getHexTile(world, world.hero.hex.q, world.hero.hex.r);
       const site = tile.site;
       if (site && SITE_TYPE_LABELS[site.type].category === 'dungeon') {
@@ -1227,7 +1264,7 @@ export const useGameStore = create<GameStoreState>((set, get) => {
           c.loyalty = Math.min(100, c.loyalty + 6);
         }
       }
-      advanceWorldTime(world, 2, false);
+      advanceWorldHours(world, 10, false);
       pushLog(
         world,
         `於「${site.name}」旅店整補`,
@@ -1353,7 +1390,7 @@ export const useGameStore = create<GameStoreState>((set, get) => {
       if (!current || !current.activeDelve) return;
       const world = cloneWorld(current);
       const msg = extractFromDelve(world);
-      advanceWorldTime(world, 2, true);
+      advanceWorldHours(world, 6, true);
       sfx.discover();
       commit(world, msg);
     },

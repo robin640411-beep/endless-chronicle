@@ -22,6 +22,7 @@ export interface BiomeInfo {
   name: string;
   description: string;
   travelDays: number;
+  travelHours: number;
   dangerBase: number;
   fillHex: string;
   accentHex: string;
@@ -34,6 +35,7 @@ export const BIOME_INFO: Record<BiomeType, BiomeInfo> = {
     name: '青翠邊原',
     description: '微風吹拂的古老牧野與荒徑，商旅與掠奪者並存。',
     travelDays: 1,
+    travelHours: 4,
     dangerBase: 1,
     fillHex: '#0b2223',
     accentHex: '#84cc16',
@@ -44,6 +46,7 @@ export const BIOME_INFO: Record<BiomeType, BiomeInfo> = {
     name: '古林密冠',
     description: '巨樹遮天蔽日，精靈林冠教團與兇猛野獸藏匿於霧影之中。',
     travelDays: 2,
+    travelHours: 6,
     dangerBase: 2,
     fillHex: '#081f1b',
     accentHex: '#a3e635',
@@ -54,6 +57,7 @@ export const BIOME_INFO: Record<BiomeType, BiomeInfo> = {
     name: '岩心高嶺',
     description: '崎嶇嶙峋的玄鐵山脈，遍布矮人古礦坑與石像鬼巢穴。',
     travelDays: 2,
+    travelHours: 6,
     dangerBase: 2,
     fillHex: '#181c22',
     accentHex: '#e87a5d',
@@ -64,6 +68,7 @@ export const BIOME_INFO: Record<BiomeType, BiomeInfo> = {
     name: '灰霧毒沼',
     description: '終年滲出瘴氣的古沼澤，蜥蜴人古邦與腐泥水鬼的領域。',
     travelDays: 2,
+    travelHours: 6,
     dangerBase: 3,
     fillHex: '#092228',
     accentHex: '#2dd4bf',
@@ -74,6 +79,7 @@ export const BIOME_INFO: Record<BiomeType, BiomeInfo> = {
     name: '焦土灰原',
     description: '創世神戰與古王朝焚城留下的死灰荒地，潛伏劫火與亡魂。',
     travelDays: 2,
+    travelHours: 6,
     dangerBase: 3,
     fillHex: '#211316',
     accentHex: '#e87a5d',
@@ -84,6 +90,7 @@ export const BIOME_INFO: Record<BiomeType, BiomeInfo> = {
     name: '結晶裂谷',
     description: '大地撕裂處長出鳴響的異界晶簇，秘法濃郁卻極易招致腐化。',
     travelDays: 2,
+    travelHours: 7,
     dangerBase: 4,
     fillHex: '#19102b',
     accentHex: '#e879f9',
@@ -94,6 +101,7 @@ export const BIOME_INFO: Record<BiomeType, BiomeInfo> = {
     name: '遠古巨構遺域',
     description: '前代失落文明遺留的青銅巨柱與無盡石階，發條衛士仍在巡邏。',
     travelDays: 2,
+    travelHours: 7,
     dangerBase: 4,
     fillHex: '#112228',
     accentHex: '#2dd4bf',
@@ -104,6 +112,7 @@ export const BIOME_INFO: Record<BiomeType, BiomeInfo> = {
     name: '虛空星骸海',
     description: '遠離文明圈的破碎邊疆，天穹墜落的星骸扭曲了現實法則。',
     travelDays: 3,
+    travelHours: 8,
     dangerBase: 5,
     fillHex: '#0a0f24',
     accentHex: '#38bdf8',
@@ -127,6 +136,12 @@ export const SITE_TYPE_LABELS: Record<SiteType, { name: string; category: 'settl
   ancestor_tomb: { name: '前代英雄古墓', category: 'landmark' },
   hero_monument: { name: '傳奇英雄碑', category: 'landmark' },
   corrupted_citadel: { name: '墮落英雄堡壘', category: 'landmark' },
+  ruined_waystation: { name: '廢棄古驛站', category: 'landmark' },
+  bandit_camp: { name: '荒野掠奪者營寨', category: 'landmark' },
+  oasis_spring: { name: '淨化聖泉綠洲', category: 'landmark' },
+  monolith_ring: { name: '古神星文石陣', category: 'landmark' },
+  caravan_wreck: { name: '遇襲商隊殘骸', category: 'landmark' },
+  beast_den: { name: '魔獸菌絲巢穴', category: 'landmark' },
 };
 
 export function getBaseBiome(seed: string, q: number, r: number): {
@@ -184,6 +199,12 @@ const SITE_SUFFIX: Record<SiteType, string[]> = {
   ancestor_tomb: ['英雄古墓'],
   hero_monument: ['紀念碑'],
   corrupted_citadel: ['墮落黑堡'],
+  ruined_waystation: ['古驛殘亭', '廢棄旅驛', '斷鐘茶寮'],
+  bandit_camp: ['掠奪者營寨', '黑旗匪窩', '斷誓賊營'],
+  oasis_spring: ['淨化聖泉', '微光綠洲', '古癒湧泉'],
+  monolith_ring: ['星文巨石陣', '原初碑林', '低語方尖碑'],
+  caravan_wreck: ['遇襲商隊殘骸', '翻覆貨車谷', '染血商旅跡'],
+  beast_den: ['魔獸巢穴', '菌絲骨洞', '裂顎獸穴'],
 };
 
 export function generateSiteName(
@@ -240,26 +261,58 @@ function buildRegionChunk(world: WorldState, rx: number, ry: number): RegionChun
 
     const extraSpecs: Array<{ q: number; r: number; type: SiteType }> = [
       { q: 1, r: -1, type: 'village' },
+      { q: 2, r: 0, type: 'ruined_waystation' },
+      { q: 0, r: 2, type: 'oasis_spring' },
       { q: -2, r: 1, type: 'abandoned_mine' },
       { q: 2, r: 2, type: 'catacomb' },
       { q: -1, r: -3, type: 'outpost' },
+      { q: 1, r: 3, type: 'bandit_camp' },
+      { q: 3, r: -1, type: 'caravan_wreck' },
       { q: 4, r: -2, type: 'arcane_spire' },
       { q: -4, r: 2, type: 'rift_cavern' },
       { q: 4, r: 3, type: 'town' },
+      { q: 3, r: 5, type: 'monolith_ring' },
       { q: -3, r: -2, type: 'ruined_keep' },
       { q: 0, r: 5, type: 'town' },
+      { q: 1, r: 7, type: 'beast_den' },
       { q: -5, r: 0, type: 'catacomb' },
       { q: 6, r: 1, type: 'abandoned_mine' },
+      { q: 5, r: 2, type: 'caravan_wreck' },
       { q: 3, r: -6, type: 'village' },
       { q: 7, r: -3, type: 'outpost' },
+      { q: 6, r: 4, type: 'oasis_spring' },
+      { q: 8, r: 2, type: 'bandit_camp' },
+      { q: 9, r: 1, type: 'monolith_ring' },
       { q: 11, r: 2, type: 'ruined_keep' },
       { q: 7, r: 9, type: 'village' },
+      { q: 9, r: 8, type: 'ruined_waystation' },
       { q: 12, r: 10, type: 'arcane_spire' },
       { q: 2, r: 9, type: 'outpost' },
+      { q: 4, r: 10, type: 'beast_den' },
       { q: 10, r: 12, type: 'catacomb' },
       { q: 13, r: 4, type: 'town' },
+      { q: 14, r: 7, type: 'bandit_camp' },
       { q: 5, r: 13, type: 'rift_cavern' },
+      { q: 11, r: 14, type: 'oasis_spring' },
+      { q: 14, r: 12, type: 'monolith_ring' },
     ];
+
+    // Procedurally scatter 14 additional wonders across open squares in core (0,0) so the Overworld feels lush & alive!
+    const wonderPool: SiteType[] = [
+      'ruined_waystation',
+      'bandit_camp',
+      'oasis_spring',
+      'monolith_ring',
+      'caravan_wreck',
+      'beast_den',
+      'village',
+      'battlefield',
+    ];
+    for (let w = 0; w < 14; w++) {
+      const q = rng.int(1, 15);
+      const r = rng.int(1, 15);
+      extraSpecs.push({ q, r, type: rng.pick(wonderPool) });
+    }
 
     extraSpecs.forEach((spec, i) => {
       const k = coordKey(spec);
@@ -365,13 +418,17 @@ function buildRegionChunk(world: WorldState, rx: number, ry: number): RegionChun
   };
   sites.push(hubSite);
 
-  // 2. Satellite Villages & Outposts (2-4) linked to the Hub by Roads!
+  // 2. Satellite Villages, Towns & Outposts (4-6) linked to the Hub by Roads!
   const roadSet = new Set<string>();
-  const satelliteCount = isFallenRegion ? rng.int(1, 2) : rng.int(2, 4);
+  const satelliteCount = isFallenRegion ? rng.int(2, 3) : rng.int(4, 6);
   for (let i = 0; i < satelliteCount; i++) {
-    const sHex = pickFreeHex(2, 13);
+    const sHex = pickFreeHex(1, 14);
     const sType: SiteType =
-      i === 0 && !isFallenRegion ? 'village' : rng.chance(0.55) ? 'village' : 'outpost';
+      i === 0 && !isFallenRegion
+        ? 'town'
+        : rng.chance(0.55)
+          ? 'village'
+          : 'outpost';
     const sat: SiteDefinition = {
       id: `site_${regionKey}_sat_${i}`,
       name: generateSiteName(rng, sType),
@@ -382,9 +439,11 @@ function buildRegionChunk(world: WorldState, rx: number, ry: number): RegionChun
       frontierTier,
       parentSiteId: hubId,
       loreSummary:
-        sType === 'village'
-          ? `環繞「${hubSite.name}」而生的${raceName}邊境村莊，村民熟知周邊地下城與荒野秘聞。`
-          : `建立於「${name}」古道旁的荒野哨站，為深入邊疆的旅人提供高價物資與斥候地圖情報。`,
+        sType === 'town'
+          ? `繁華的${raceName}邊疆市鎮，沿商道匯聚旅人、傭兵與走私商隊。`
+          : sType === 'village'
+            ? `環繞「${hubSite.name}」而生的${raceName}邊境村莊，村民熟知周邊地下城與荒野秘聞。`
+            : `建立於「${name}」古道旁的荒野哨站，為深入邊疆的旅人提供補給與斥候星圖。`,
     };
     sites.push(sat);
     for (const h of hexLine(hubHex, sHex)) {
@@ -392,7 +451,7 @@ function buildRegionChunk(world: WorldState, rx: number, ry: number): RegionChun
     }
   }
 
-  // 3. Dungeons & Landmarks (4-6 varied sites matching local biome!)
+  // 3. Dungeons & Major Landmarks (6-8 varied sites matching local biome!)
   const dungeonTypes: SiteType[] = [
     'catacomb',
     'abandoned_mine',
@@ -400,7 +459,7 @@ function buildRegionChunk(world: WorldState, rx: number, ry: number): RegionChun
     'arcane_spire',
     'rift_cavern',
   ];
-  const adventureCount = rng.int(4, 6);
+  const adventureCount = rng.int(6, 8);
   for (let i = 0; i < adventureCount; i++) {
     const aHex = pickFreeHex(1, 14);
     const { biome } = getBaseBiome(world.seed, aHex.q, aHex.r);
@@ -436,6 +495,31 @@ function buildRegionChunk(world: WorldState, rx: number, ry: number): RegionChun
           : aType === 'titan_lair'
             ? `邊疆異化區深處的巨獸巢穴，滿地是前來尋寶的冒險者白骨。`
             : `位於「${name}」荒野的${SITE_TYPE_LABELS[aType].name}（異化階級 ${frontierTier}），深藏遠古寶物與致命守衛。`,
+    });
+  }
+
+  // 4. Dense Explorable Wilderness Wonders (18-24 per 16x16 chunk so the Overworld is richly packed!)
+  const wonderTypes: SiteType[] = [
+    'ruined_waystation',
+    'bandit_camp',
+    'oasis_spring',
+    'monolith_ring',
+    'caravan_wreck',
+    'beast_den',
+    'battlefield',
+  ];
+  const wonderCount = rng.int(18, 24);
+  for (let i = 0; i < wonderCount; i++) {
+    const wHex = pickFreeHex(0, 15);
+    const wType = rng.pick(wonderTypes);
+    sites.push({
+      id: `site_${regionKey}_wnd_${i}`,
+      name: generateSiteName(rng, wType),
+      type: wType,
+      hex: wHex,
+      regionKey,
+      frontierTier,
+      loreSummary: `散落於「${name}」的${SITE_TYPE_LABELS[wType].name}，踏入即可展開實地探索、搜刮物資或迎戰伏兵。`,
     });
   }
 

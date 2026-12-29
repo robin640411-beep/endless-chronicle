@@ -16,7 +16,7 @@ import {
 import { generateMythos } from './mythology';
 import { simulatePreHistory } from './prehistory';
 import { CLASSES, RACES } from './racesAndClasses';
-import { clearRegionCache, getBaseBiome, getRegionChunk } from './regions';
+import { clearRegionCache, getBaseBiome, getRegionChunk, SITE_TYPE_LABELS } from './regions';
 import { createRng, type Rng } from './rng';
 import { generateLocalZone } from './zoneGen';
 import type {
@@ -27,6 +27,7 @@ import type {
   PersonalVow,
   RaceId,
   ResolvedHexTile,
+  SiteDefinition,
   SpellId,
   WeaponFamily,
   WorldState,
@@ -48,9 +49,13 @@ export function getHexTile(world: WorldState, q: number, r: number): ResolvedHex
   const base = getBaseBiome(world.seed, q, r);
   const mutation = world.mutations[key];
 
-  // Site resolution: explicit historical mutation overrides base chunk site
-  const regionSite = region.sites.find((s) => s.hex.q === q && s.hex.r === r);
-  const site = mutation?.siteOverride ?? regionSite;
+  // The founding roads and sites belong to (0, 0), but extend west and north
+  // into the three other chunks touching the origin. Keep the physical region
+  // for frontier tier and terrain, with historical changes taking precedence.
+  const crossesOrigin = (rx === -1 && (ry === -1 || ry === 0)) || (rx === 0 && ry === -1);
+  const core = crossesOrigin ? getRegionChunk(world, 0, 0) : undefined;
+  const here = (s: SiteDefinition) => s.hex.q === q && s.hex.r === r;
+  const site = mutation?.siteOverride ?? core?.sites.find(here) ?? region.sites.find(here);
   const siteState = site ? world.siteStates[site.id] : undefined;
 
   // Faction influence: captured site > site faction > nearest living faction within territory radius
@@ -92,7 +97,7 @@ export function getHexTile(world: WorldState, q: number, r: number): ResolvedHex
     frontierTier: Math.max(region.frontierTier, Math.floor(hexDistance({ q: 0, r: 0 }, { q, r }) / 5)),
     regionKey: region.regionKey,
     regionName: region.name,
-    isRoad: region.roadKeys.includes(key),
+    isRoad: region.roadKeys.includes(key) || Boolean(core?.roadKeys.includes(key)),
     controllingFactionId,
     site,
     siteState,
@@ -347,6 +352,30 @@ export function chartKnownContinent(
   return next;
 }
 
+function openingDungeon(world: WorldState, origin: HexCoord, type: 'rift_cavern' | 'abandoned_mine'): HexCoord {
+  if (!world.mutations[coordKey(origin)]) return origin;
+
+  // Preserve historical sites. Place the displaced dungeon on the nearest
+  // vacant square of the opening chart, keeping it in reach of new characters.
+  const nearby = hexSpiral(origin, 6)
+    .sort((a, b) => hexDistance(a, origin) - hexDistance(b, origin));
+  const hex = nearby.find((h) => {
+    const key = coordKey(h);
+    return world.discovered[key] && !world.mutations[key] && !getHexTile(world, h.q, h.r).site;
+  })!;
+  const key = coordKey(hex);
+  world.mutations[key] = {
+    hexKey: key,
+    chronicleIds: [],
+    siteOverride: {
+      id: `opening_${type}`, name: SITE_TYPE_LABELS[type].name, type, hex,
+      regionKey: regionCoordsOf(hex.q, hex.r).key, frontierTier: 1, maxDepth: 2,
+      loreSummary: type === 'abandoned_mine' ? '封坑多年的秘銀礦道，地底仍傳出敲擊聲。' : '教團在裂隙深處聚集星核。',
+    },
+  };
+  return hex;
+}
+
 export function createNewWorld(opts: CreateWorldOptions): WorldState {
   clearRegionCache();
   const cleanSeed = opts.seed.trim() || `CHRONICLE-${Date.now().toString(36).toUpperCase()}`;
@@ -441,36 +470,6 @@ export function createNewWorld(opts: CreateWorldOptions): WorldState {
     };
   }
 
-  // Initial Quests (from Town Bounty / War / Delve)
-  const quests: WorldState['quests'] = [
-    {
-      id: 'quest_init_rift',
-      title: '清剿裂隙洞窟教團',
-      description: '前往 (-4, 2) 摧毀深淵裂隙窟中的邪教祭司，延緩世界危機進度鐘。',
-      kind: 'purge_rift',
-      factionId: pre.factions[0]?.id,
-      targetHex: { q: -4, r: 2 },
-      targetName: '深淵裂隙窟',
-      rewardGold: 75,
-      rewardRenown: 18,
-      completed: false,
-      issuedYear: pre.finalYear,
-    },
-    {
-      id: 'quest_init_mine',
-      title: '探查廢棄深坑礦道',
-      description: '深入 (-2, 1) 的廢棄礦坑，取回失落的秘銀礦石並清除盤踞的地精與怪物。',
-      kind: 'delve_relic',
-      factionId: pre.factions[0]?.id,
-      targetHex: { q: -2, r: 1 },
-      targetName: '廢棄礦坑',
-      rewardGold: 55,
-      rewardRenown: 12,
-      completed: false,
-      issuedYear: pre.finalYear,
-    },
-  ];
-
   // Mark initial vow hex if known
   const markedHexes: Record<string, string> = {};
   if (vow.targetHex) {
@@ -503,6 +502,7 @@ export function createNewWorld(opts: CreateWorldOptions): WorldState {
     usedZonePropIds: {},
     year: pre.finalYear,
     dayOfYear: 1,
+    hourOfDay: 8,
     totalDaysElapsed: 0,
     era,
     eraTension: 15,
@@ -512,7 +512,7 @@ export function createNewWorld(opts: CreateWorldOptions): WorldState {
     factions: pre.factions,
     wars: [],
     threats,
-    quests,
+    quests: [],
     artifacts: pre.artifacts,
     worldFacts: pre.worldFacts,
     playerKnowledge: {},
@@ -542,7 +542,7 @@ export function createNewWorld(opts: CreateWorldOptions): WorldState {
         year: pre.finalYear,
         day: 1,
         headline: `踏入${mythos.worldName}・紀元 ${pre.finalYear} 年`,
-        text: `歷經 ${preYears} 年的神話創世、王朝覆滅與巨獸肆虐，你——${raceDef.name}${CLASSES[opts.classId].name}「${hero.name}」——站在「${capSiteName}」的城門下。你可以走進城鎮與具名居民交談打聽未知情報、接取懸賞、招募隨從，或直接踏入無限延伸的六角荒野！`,
+        text: `歷經 ${preYears} 年的王朝興衰與巨獸肆虐，${raceDef.name}${CLASSES[opts.classId].name}「${hero.name}」站在「${capSiteName}」的城門下。你可以在城裡打聽消息、接取懸賞、招募隨從，或展開大世界地圖，沿古道走入荒野。`,
         tone: 'legacy',
         source: 'offline',
       },
@@ -556,8 +556,149 @@ export function createNewWorld(opts: CreateWorldOptions): WorldState {
     preHistoryHighlights: pre.highlights,
   };
 
+  // Initial Quests (from Town Bounty / War / Delve)
+  const cult = threats.find((t) => t.archetype === 'rift_cult')!;
+  const rift = openingDungeon(world, cult.hex, 'rift_cavern');
+  const mine = openingDungeon(world, { q: -2, r: 1 }, 'abandoned_mine');
+  cult.hex = { ...rift };
+  world.quests = [
+    {
+      id: 'quest_init_rift',
+      title: '清剿裂隙洞窟教團',
+      description: `前往 (${rift.q}, ${rift.r}) 摧毀深淵裂隙窟中的邪教祭司，延緩世界危機進度鐘。`,
+      kind: 'purge_rift',
+      factionId: pre.factions[0]?.id,
+      targetHex: rift,
+      targetName: '深淵裂隙窟',
+      rewardGold: 75,
+      rewardRenown: 18,
+      completed: false,
+      issuedYear: pre.finalYear,
+    },
+    {
+      id: 'quest_init_mine',
+      title: '探查廢棄深坑礦道',
+      description: `深入 (${mine.q}, ${mine.r}) 的廢棄礦坑，取回失落的秘銀礦石並清除盤踞的地精與怪物。`,
+      kind: 'delve_relic',
+      factionId: pre.factions[0]?.id,
+      targetHex: mine,
+      targetName: '廢棄礦坑',
+      rewardGold: 55,
+      rewardRenown: 12,
+      completed: false,
+      issuedYear: pre.finalYear,
+    },
+  ];
+
   // Start immediately inside the walkable Capital Citadel interior!
   world.localZone = generateLocalZone(world, startHex, 0);
 
   return world;
+}
+
+export interface OverworldTargetInfo {
+  hex: HexCoord;
+  name: string;
+  subtitle: string;
+  category: 'settlement' | 'dungeon' | 'wonder' | 'vow' | 'frontier';
+  distance: number;
+  visited: boolean;
+}
+
+/**
+ * Lists nearby discovered sites, wonders, kingdoms, dungeons, and marked rumors
+ * sorted by distance so mobile players can pick any destination in 1 tap!
+ */
+export function listNearbyOverworldLandmarks(
+  world: WorldState,
+  radius = 14,
+): OverworldTargetInfo[] {
+  const heroHex = world.hero.hex;
+  const results: OverworldTargetInfo[] = [];
+  const seen = new Set<string>();
+
+  for (let dr = -radius; dr <= radius; dr++) {
+    for (let dq = -radius; dq <= radius; dq++) {
+      if (dq === 0 && dr === 0) continue;
+      const dist = Math.abs(dq) + Math.abs(dr);
+      if (dist > radius) continue;
+      const q = heroHex.q + dq;
+      const r = heroHex.r + dr;
+      const key = `${q},${r}`;
+      if (!world.discovered[key] && !world.markedHexes[key]) continue;
+
+      const tile = getHexTile(world, q, r);
+      if (tile.site && !seen.has(key)) {
+        seen.add(key);
+        const state = tile.siteState;
+        const visited = Boolean((state?.visitCount ?? 0) > 0 || state?.cleared);
+        const cat =
+          ['citadel', 'town', 'village', 'outpost'].includes(tile.site.type)
+            ? 'settlement'
+            : ['catacomb', 'abandoned_mine', 'ruined_keep', 'arcane_spire', 'rift_cavern'].includes(tile.site.type)
+              ? 'dungeon'
+              : 'wonder';
+        results.push({
+          hex: { q, r },
+          name: tile.site.name,
+          subtitle: `${visited ? '已探訪' : '未探索'}・距離 ${dist} 格`,
+          category: cat,
+          distance: dist,
+          visited,
+        });
+      } else if (world.markedHexes[key] && !seen.has(key)) {
+        seen.add(key);
+        results.push({
+          hex: { q, r },
+          name: world.markedHexes[key],
+          subtitle: `傳聞標記・距離 ${dist} 格`,
+          category: 'vow',
+          distance: dist,
+          visited: false,
+        });
+      }
+    }
+  }
+
+  return results.sort((a, b) => a.distance - b.distance);
+}
+
+/**
+ * Picks the best next Overworld destination for One-Tap Explore:
+ * prefers closest unvisited wonder/dungeon/village, falling back to nearest uncharted frontier edge!
+ */
+export function findNextOverworldTarget(world: WorldState): OverworldTargetInfo {
+  const landmarks = listNearbyOverworldLandmarks(world, 16);
+  const unvisited = landmarks.find((l) => !l.visited);
+  if (unvisited) return unvisited;
+
+  // Otherwise pick the nearest uncharted frontier tile right outside discovered borders!
+  const heroHex = world.hero.hex;
+  for (let rad = 1; rad <= 18; rad++) {
+    for (let dr = -rad; dr <= rad; dr++) {
+      for (let dq = -rad; dq <= rad; dq++) {
+        if (Math.abs(dq) + Math.abs(dr) !== rad) continue;
+        const q = heroHex.q + dq;
+        const r = heroHex.r + dr;
+        if (!world.discovered[`${q},${r}`]) {
+          return {
+            hex: { q, r },
+            name: '未知邊疆地帶',
+            subtitle: `開拓新大陸・距離 ${rad} 格`,
+            category: 'frontier',
+            distance: rad,
+            visited: false,
+          };
+        }
+      }
+    }
+  }
+  return {
+    hex: { q: heroHex.q + 3, r: heroHex.r },
+    name: '東方遠征前線',
+    subtitle: '向未知世界前進',
+    category: 'frontier',
+    distance: 3,
+    visited: false,
+  };
 }

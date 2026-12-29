@@ -1,22 +1,24 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  ArrowDown,
+  AlertTriangle,
   ArrowDownUp,
-  ArrowLeft,
-  ArrowRight,
-  ArrowUp,
   Coins,
   Compass,
   DoorOpen,
   Flame,
-  Gamepad2,
   Globe,
   Heart,
   LocateFixed,
+  MapPin,
   MessageSquare,
+  Navigation,
   Package,
+  Sparkles,
+  Square,
   Swords,
+  Tent,
   Utensils,
+  X,
   Zap,
   ZoomIn,
   ZoomOut,
@@ -28,8 +30,10 @@ import {
   SITE_SPRITES,
   WAR_SABERS_SPRITE,
   ZONE_PROP_SPRITES,
-  ZONE_TILE_SPRITES,
+  ZONE_ROOF_SPRITES_16X32,
+  ZONE_TILE_SPRITES_16X32,
   blitPixelSprite,
+  blitTallTile,
   type PixelPalette,
 } from '../art/pixelSprites';
 import {
@@ -40,11 +44,18 @@ import {
   pixelToHex,
 } from '../engine/hexMath';
 import { BIOME_INFO, SITE_TYPE_LABELS, getBaseBiome } from '../engine/regions';
-import type { HexCoord, ResolvedHexTile, ZoneActor, ZoneProp } from '../engine/types';
-import { getHexTile } from '../engine/worldGen';
+import type { HexCoord, ResolvedHexTile, ZoneActor } from '../engine/types';
+import {
+  findNextOverworldTarget,
+  getHexTile,
+  listNearbyOverworldLandmarks,
+} from '../engine/worldGen';
 import {
   findLocalZonePath,
   getAdjacentInteractables,
+  getZoneDirectory,
+  isPlayerInsideBuilding,
+  planAutoExploreStep,
   tileIndex,
   type LocalPathPlan,
   type NearbyInteractable,
@@ -62,16 +73,6 @@ function enemyPaletteFor(actor: ZoneActor): PixelPalette {
   return base;
 }
 
-function getDefaultLocalZoom(): number {
-  if (typeof window !== 'undefined' && window.innerWidth < 640) return 28;
-  return 36;
-}
-
-function getDefaultOverworldZoom(): number {
-  if (typeof window !== 'undefined' && window.innerWidth < 640) return 26;
-  return 34;
-}
-
 export function HexMapCanvas({
   onOpenAdventureTab,
 }: {
@@ -87,18 +88,20 @@ export function HexMapCanvas({
   const descendLocalStairs = useGameStore((s) => s.descendLocalStairs);
   const ascendLocalStairs = useGameStore((s) => s.ascendLocalStairs);
   const focusCameraOn = useGameStore((s) => s.focusCameraOn);
+  const campAndRest = useGameStore((s) => s.campAndRest);
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
-  const overworldCamRef = useRef({ x: 0, y: 0, zoom: getDefaultOverworldZoom() });
-  const localZoomRef = useRef(getDefaultLocalZoom());
-  // Free 1-finger pan offset for Local Zone inspection (smoothly resets when hero moves)
+
+  // Overworld tile width (square) & Local Zone 16x32 tile width (tileH = tileW * 2!)
+  const overworldCamRef = useRef({ x: 0, y: 0, zoom: 28 });
+  const localTileWRef = useRef(20); // 20x40 tall crisp 16:32 pixel ratio!
   const localPanRef = useRef({ x: 0, y: 0 });
   const pointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
   const pinchRef = useRef<{ active: boolean; startDist: number; startZoom: number }>({
     active: false,
     startDist: 0,
-    startZoom: localZoomRef.current,
+    startZoom: 20,
   });
   const dragRef = useRef<{
     active: boolean;
@@ -120,79 +123,36 @@ export function HexMapCanvas({
     panY: 0,
   });
 
-  // Active Tap-to-Walk auto-path state (Local Zone BFS + Overworld orthogonal steps)
+  // Auto-Walk & Continuous One-Tap Auto-Explore refs
   const autoLocalPathRef = useRef<LocalPathPlan | null>(null);
   const autoOverworldPathRef = useRef<HexCoord[]>([]);
-  const holdTimerRef = useRef<number | null>(null);
-  const pointerSteppedRef = useRef(false);
+  const continuousAutoExploreRef = useRef(false);
 
-  const [hoveredOverworld, setHoveredOverworld] = useState<ResolvedHexTile | null>(null);
-  const [hoveredLocalLabel, setHoveredLocalLabel] = useState<string | null>(null);
-  const [zoomUi, setZoomUi] = useState(localZoomRef.current);
-  const [showDpad, setShowDpad] = useState(true);
   const [isAutoWalking, setIsAutoWalking] = useState(false);
+  const [autoWalkLabel, setAutoWalkLabel] = useState<string | null>(null);
+  const [enemyAlert, setEnemyAlert] = useState<{ actor: ZoneActor; reason: string } | null>(null);
+  const [showDirectory, setShowDirectory] = useState(false);
   const [isLocalPanned, setIsLocalPanned] = useState(false);
+  const [hoveredOverworld, setHoveredOverworld] = useState<ResolvedHexTile | null>(null);
   const hoverOverworldCoordRef = useRef<HexCoord | null>(null);
 
   const cancelAutoWalk = useCallback(() => {
     autoLocalPathRef.current = null;
     autoOverworldPathRef.current = [];
+    continuousAutoExploreRef.current = false;
     setIsAutoWalking(false);
+    setAutoWalkLabel(null);
   }, []);
-
-  const stopDpadHold = useCallback(() => {
-    if (holdTimerRef.current !== null) {
-      window.clearInterval(holdTimerRef.current);
-      holdTimerRef.current = null;
-    }
-  }, []);
-
-  useEffect(() => {
-    return () => {
-      stopDpadHold();
-    };
-  }, [stopDpadHold]);
 
   const recenterLocalCamera = useCallback(() => {
     localPanRef.current = { x: 0, y: 0 };
     setIsLocalPanned(false);
   }, []);
 
-  const manualStep = useCallback(
-    (dx: number, dy: number) => {
-      cancelAutoWalk();
-      recenterLocalCamera();
-      stepLocal(dx, dy);
-    },
-    [cancelAutoWalk, recenterLocalCamera, stepLocal],
-  );
-
-  // Start press-and-hold stepping on D-Pad
-  const startDpadHold = (dx: number, dy: number) => {
-    pointerSteppedRef.current = true;
-    stopDpadHold();
-    manualStep(dx, dy);
-    holdTimerRef.current = window.setInterval(() => {
-      const st = useGameStore.getState();
-      if (
-        !st.world ||
-        st.world.worldMode !== 'adventuring' ||
-        st.world.activeCombat ||
-        st.world.activeDelve ||
-        st.world.activeEncounter ||
-        st.world.activeNpcId
-      ) {
-        stopDpadHold();
-        return;
-      }
-      st.stepLocal(dx, dy);
-    }, 155);
-  };
-
-  // Trigger interaction with a nearby NPC, Prop, Enemy, or Stairs!
   const triggerInteractable = useCallback(
     (item: NearbyInteractable) => {
       cancelAutoWalk();
+      setEnemyAlert(null);
       if (item.kind === 'stairs_down') {
         descendLocalStairs();
       } else if (item.kind === 'stairs_up') {
@@ -203,6 +163,96 @@ export function HexMapCanvas({
     },
     [ascendLocalStairs, cancelAutoWalk, descendLocalStairs, stepLocal],
   );
+
+  // Start walking cleanly to any local coordinate (used by Tap-on-Map AND Directory Drawer!)
+  const startLocalWalkTo = useCallback(
+    (tx: number, ty: number, customLabel?: string) => {
+      const st = useGameStore.getState();
+      const zone = st.world?.localZone;
+      if (!zone) return;
+      setEnemyAlert(null);
+      setShowDirectory(false);
+      recenterLocalCamera();
+
+      const plan = findLocalZonePath(zone, tx, ty);
+      if (!plan) return;
+
+      if (plan.alreadyAdjacent) {
+        cancelAutoWalk();
+        if (plan.targetKind === 'npc' || plan.targetKind === 'prop' || plan.targetKind === 'enemy') {
+          st.stepLocal(plan.targetX - zone.playerX, plan.targetY - zone.playerY);
+        } else if (plan.targetKind === 'stairs') {
+          const tk = zone.tiles[tileIndex(zone.playerX, zone.playerY, zone.width)];
+          if (tk === 'stairs_down') st.descendLocalStairs();
+          else if (tk === 'stairs_up') st.ascendLocalStairs();
+        }
+        return;
+      }
+
+      continuousAutoExploreRef.current = false;
+      autoLocalPathRef.current = plan;
+      setAutoWalkLabel(customLabel ?? plan.targetLabel ?? '前往目標位置');
+      setIsAutoWalking(true);
+    },
+    [cancelAutoWalk, recenterLocalCamera],
+  );
+
+  // Start Overworld auto-march toward a target hex
+  const startOverworldMarchTo = useCallback(
+    (targetHex: HexCoord, label: string) => {
+      const st = useGameStore.getState();
+      const w = st.world;
+      if (!w) return;
+      setShowDirectory(false);
+      const line = hexLine(w.hero.hex, targetHex).slice(1);
+      if (line.length === 0) {
+        st.enterCurrentZone();
+        return;
+      }
+      autoOverworldPathRef.current = line;
+      setAutoWalkLabel(`遠征前往：${label}`);
+      setIsAutoWalking(true);
+    },
+    [],
+  );
+
+  // ★ CORE MOBILE FEATURE: ONE-TAP AUTO-EXPLORE (works in BOTH Local 16x32 Zones & Overworld!)
+  const handleOneTapExplore = useCallback(() => {
+    if (isAutoWalking) {
+      cancelAutoWalk();
+      return;
+    }
+    const st = useGameStore.getState();
+    const w = st.world;
+    if (!w || w.worldMode !== 'adventuring') return;
+    setEnemyAlert(null);
+    setShowDirectory(false);
+
+    if (w.viewMode === 'local' && w.localZone) {
+      recenterLocalCamera();
+      const res = planAutoExploreStep(w.localZone);
+      if (res.status === 'enemy_spotted') {
+        setEnemyAlert({ actor: res.actor, reason: res.reason });
+        return;
+      }
+      if (res.status === 'done') {
+        useGameStore.setState({ lastToast: res.reason });
+        return;
+      }
+      if (res.plan.alreadyAdjacent) {
+        // Already standing next to an unopened chest/tablet/well -> interact immediately!
+        st.stepLocal(res.plan.targetX - w.localZone.playerX, res.plan.targetY - w.localZone.playerY);
+        return;
+      }
+      continuousAutoExploreRef.current = true;
+      autoLocalPathRef.current = res.plan;
+      setAutoWalkLabel(`自動探索：${res.label}`);
+      setIsAutoWalking(true);
+    } else {
+      const nextTarget = findNextOverworldTarget(w);
+      startOverworldMarchTo(nextTarget.hex, nextTarget.name);
+    }
+  }, [cancelAutoWalk, isAutoWalking, recenterLocalCamera, startOverworldMarchTo]);
 
   useEffect(() => {
     if (!cameraTarget) return;
@@ -217,13 +267,10 @@ export function HexMapCanvas({
       const p = hexToPixel(world.hero.hex.q, world.hero.hex.r, overworldCamRef.current.zoom);
       overworldCamRef.current.x = p.x;
       overworldCamRef.current.y = p.y;
-      setZoomUi(overworldCamRef.current.zoom);
-    } else {
-      setZoomUi(localZoomRef.current);
     }
   }, [world?.viewMode]);
 
-  // Smooth Step-by-Step Auto-Walk Runner (95ms/step for Local Zone, 150ms/step for Overworld)
+  // Fast, Silky Auto-Walk & Auto-Explore Runner (68ms/step in huge 56x40 zones!)
   useEffect(() => {
     if (!isAutoWalking) return;
 
@@ -242,21 +289,38 @@ export function HexMapCanvas({
         return;
       }
 
-      // Mode A: Local Zone BFS Auto-Walk (walks right next to NPC/Prop/Enemy or onto Floor/Stairs!)
+      // Local Zone Auto-Walk / Continuous Auto-Explore
       if (w.viewMode === 'local' && w.localZone && autoLocalPathRef.current) {
         let plan = autoLocalPathRef.current;
         const zone = w.localZone;
 
-        // If tracking a moving NPC or Enemy, dynamically follow its latest tile!
+        // Safety brake during One-Tap Auto-Explore if an enemy enters sight!
+        if (continuousAutoExploreRef.current) {
+          const spotted = zone.actors.find(
+            (a) =>
+              a.alive &&
+              a.kind === 'enemy' &&
+              Math.abs(a.x - zone.playerX) + Math.abs(a.y - zone.playerY) <= 5 &&
+              zone.explored[tileIndex(a.x, a.y, zone.width)],
+          );
+          if (spotted) {
+            cancelAutoWalk();
+            setEnemyAlert({
+              actor: spotted,
+              reason: `前方發現敵軍「${spotted.name}」，已安全停步警戒！`,
+            });
+            return;
+          }
+        }
+
+        // Dynamic tracking for moving NPCs / Enemies
         if (plan.targetId && (plan.targetKind === 'npc' || plan.targetKind === 'enemy')) {
           const tracked = zone.actors.find((a) => a.id === plan.targetId && a.alive);
           if (!tracked) {
             cancelAutoWalk();
             return;
           }
-          const distNow = Math.abs(zone.playerX - tracked.x) + Math.abs(zone.playerY - tracked.y);
-          if (distNow === 1) {
-            // Arrived right beside the target! Stop cleanly so Nearby Interact Bar glows ready.
+          if (Math.abs(zone.playerX - tracked.x) + Math.abs(zone.playerY - tracked.y) === 1) {
             cancelAutoWalk();
             return;
           }
@@ -295,9 +359,8 @@ export function HexMapCanvas({
         const prevZoneKey = zone.zoneKey;
         const wasClosedDoor = zone.tiles[tileIndex(nextStep.x, nextStep.y, zone.width)] === 'door_closed';
 
-        // Gently pull pan offset back toward player as hero walks
-        localPanRef.current.x *= 0.65;
-        localPanRef.current.y *= 0.65;
+        localPanRef.current.x *= 0.6;
+        localPanRef.current.y *= 0.6;
         if (Math.hypot(localPanRef.current.x, localPanRef.current.y) < 3) {
           localPanRef.current = { x: 0, y: 0 };
           setIsLocalPanned(false);
@@ -323,12 +386,25 @@ export function HexMapCanvas({
         if (afterZone.playerX === nextStep.x && afterZone.playerY === nextStep.y) {
           plan.steps.shift();
           if (plan.steps.length === 0) {
+            // If we were just uncovering fog in Continuous Auto-Explore, chain into next discovery!
+            if (continuousAutoExploreRef.current && plan.targetKind === 'tile') {
+              const nextExplore = planAutoExploreStep(afterZone);
+              if (nextExplore.status === 'enemy_spotted') {
+                cancelAutoWalk();
+                setEnemyAlert({ actor: nextExplore.actor, reason: nextExplore.reason });
+                return;
+              }
+              if (nextExplore.status === 'path' && !nextExplore.plan.alreadyAdjacent) {
+                autoLocalPathRef.current = nextExplore.plan;
+                setAutoWalkLabel(`自動探索：${nextExplore.label}`);
+                return;
+              }
+            }
             cancelAutoWalk();
           }
         } else if (wasClosedDoor && afterZone.tiles[tileIndex(nextStep.x, nextStep.y, afterZone.width)] === 'door_open') {
-          // Door just opened cleanly! Next tick will step right through it.
+          // Door opened cleanly! Next tick steps right inside.
         } else if (afterZone.playerX === prevX && afterZone.playerY === prevY) {
-          // Something stepped onto our path (e.g. a wandering NPC) -> replan around them once!
           const replanned = findLocalZonePath(afterZone, plan.targetX, plan.targetY);
           if (replanned && replanned.steps.length > 0) {
             autoLocalPathRef.current = replanned;
@@ -339,91 +415,56 @@ export function HexMapCanvas({
         return;
       }
 
-      // Mode B: Overworld Tap-to-Walk Stepper
+      // Overworld Auto-March
       if (w.viewMode === 'overworld' && autoOverworldPathRef.current.length > 0) {
         const nextHex = autoOverworldPathRef.current.shift()!;
         if (hexDistance(w.hero.hex, nextHex) === 1) {
           st.moveToHex(nextHex);
+          const after = useGameStore.getState().world;
+          const landed = after ? getHexTile(after, nextHex.q, nextHex.r) : null;
+          if (autoOverworldPathRef.current.length === 0) {
+            cancelAutoWalk();
+            if (landed?.site) {
+              useGameStore.setState({
+                lastToast: `抵達「${landed.site.name}」，點右下角「踏入此區」即可進入探索！`,
+              });
+            }
+          }
         } else {
-          cancelAutoWalk();
-          return;
-        }
-        if (autoOverworldPathRef.current.length === 0) {
           cancelAutoWalk();
         }
         return;
       }
 
       cancelAutoWalk();
-    }, 95);
+    }, 68);
 
     return () => window.clearInterval(timer);
   }, [isAutoWalking, cancelAutoWalk]);
 
-  // Pure 4-Way Keyboard Controls (WASD / Arrow Keys / M = World Map / Enter or Space = Smart Interact)
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) {
-        return;
+  const computeLocalOrigin = useCallback(
+    (vw: number, vh: number, zone: NonNullable<NonNullable<typeof world>['localZone']>) => {
+      const tileW = localTileWRef.current;
+      const tileH = tileW * 2; // True 16x32 (1:2) tall pixel proportion!
+      const mapW = zone.width * tileW;
+      const mapH = zone.height * tileH;
+
+      let originX = Math.round((vw - mapW) / 2);
+      let originY = Math.round((vh - mapH) / 2);
+      if (mapW > vw - 12) {
+        const base = vw / 2 - (zone.playerX + 0.5) * tileW;
+        originX = Math.round(Math.min(12, Math.max(vw - mapW - 12, base + localPanRef.current.x)));
       }
-      const st = useGameStore.getState();
-      if (!st.world || st.world.worldMode !== 'adventuring') return;
-      if (st.world.activeCombat || st.world.activeDelve || st.world.activeEncounter) return;
-
-      if (e.key === 'w' || e.key === 'W' || e.key === 'ArrowUp') {
-        e.preventDefault();
-        manualStep(0, -1);
-      } else if (e.key === 's' || e.key === 'S' || e.key === 'ArrowDown') {
-        e.preventDefault();
-        manualStep(0, 1);
-      } else if (e.key === 'a' || e.key === 'A' || e.key === 'ArrowLeft') {
-        e.preventDefault();
-        manualStep(-1, 0);
-      } else if (e.key === 'd' || e.key === 'D' || e.key === 'ArrowRight') {
-        e.preventDefault();
-        manualStep(1, 0);
-      } else if (e.key === 'm' || e.key === 'M') {
-        e.preventDefault();
-        cancelAutoWalk();
-        st.toggleViewMode();
-      } else if (e.key === 'Enter' || e.key === ' ') {
-        e.preventDefault();
-        cancelAutoWalk();
-        if (st.world.viewMode === 'overworld') {
-          st.enterCurrentZone();
-        } else if (st.world.localZone) {
-          const nearby = getAdjacentInteractables(st.world.localZone);
-          if (nearby.length > 0) {
-            triggerInteractable(nearby[0]);
-          }
-        }
+      if (mapH > vh - 12) {
+        const base = vh / 2 - (zone.playerY + 0.5) * tileH;
+        originY = Math.round(Math.min(12, Math.max(vh - mapH - 12, base + localPanRef.current.y)));
       }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [cancelAutoWalk, manualStep, triggerInteractable]);
+      return { originX, originY, tileW, tileH, mapW, mapH };
+    },
+    [],
+  );
 
-  const computeLocalOrigin = useCallback((vw: number, vh: number, zone: NonNullable<NonNullable<typeof world>['localZone']>) => {
-    const tSize = localZoomRef.current;
-    const mapW = zone.width * tSize;
-    const mapH = zone.height * tSize;
-
-    let originX = Math.round((vw - mapW) / 2);
-    let originY = Math.round((vh - mapH) / 2);
-    if (mapW > vw - 16) {
-      const base = vw / 2 - (zone.playerX + 0.5) * tSize;
-      const panned = base + localPanRef.current.x;
-      originX = Math.round(Math.min(16, Math.max(vw - mapW - 16, panned)));
-    }
-    if (mapH > vh - 16) {
-      const base = vh / 2 - (zone.playerY + 0.5) * tSize;
-      const panned = base + localPanRef.current.y;
-      originY = Math.round(Math.min(16, Math.max(vh - mapH - 16, panned)));
-    }
-    return { originX, originY, tSize, mapW, mapH };
-  }, []);
-
-  // Main Dual-Scale Caves of Qud Crisp Square-Tile Render Loop
+  // Main 16x32 Roofed Local Zone + Infinite Dense Overworld Canvas Render Loop
   useEffect(() => {
     let rafId = 0;
 
@@ -457,104 +498,89 @@ export function HexMapCanvas({
       ctx.fillStyle = '#040c10';
       ctx.fillRect(0, 0, vw, vh);
 
-      // ==================== RENDER MODE A: WALKABLE LOCAL ZONE ====================
+      // ==================== RENDER MODE A: 16x32 TALL PIXEL LOCAL ZONE WITH ROOFS ====================
       if (wState.viewMode === 'local' && wState.localZone) {
         const zone = wState.localZone;
-        const { originX, originY, tSize, mapW, mapH } = computeLocalOrigin(vw, vh, zone);
-        const sightRadius = zone.depth === 0 ? 11 : wState.hero.consumables.torch > 0 ? 6 : 3;
+        const { originX, originY, tileW, tileH, mapW, mapH } = computeLocalOrigin(vw, vh, zone);
+        const sightRadius = zone.depth === 0 ? 12 : wState.hero.consumables.torch > 0 ? 7 : 3;
 
         ctx.strokeStyle = zone.hasWarScars ? 'rgba(232, 122, 93, 0.55)' : 'rgba(45, 212, 191, 0.45)';
         ctx.lineWidth = 2;
         ctx.strokeRect(originX - 2, originY - 2, mapW + 4, mapH + 4);
 
-        // 1. Terrain & Architecture Tiles
-        for (let y = 0; y < zone.height; y++) {
-          for (let x = 0; x < zone.width; x++) {
+        const startX = Math.max(0, Math.floor(-originX / tileW) - 1);
+        const endX = Math.min(zone.width - 1, Math.ceil((vw - originX) / tileW) + 1);
+        const startY = Math.max(0, Math.floor(-originY / tileH) - 1);
+        const endY = Math.min(zone.height - 1, Math.ceil((vh - originY) / tileH) + 1);
+
+        // 1. Render Native 16x32 Terrain, Roofed Walls & Arched Doors
+        for (let y = startY; y <= endY; y++) {
+          for (let x = startX; x <= endX; x++) {
             const idx = tileIndex(x, y, zone.width);
-            const sx = originX + x * tSize;
-            const sy = originY + y * tSize;
-            if (sx + tSize < 0 || sx > vw || sy + tSize < 0 || sy > vh) continue;
+            const sx = originX + x * tileW;
+            const sy = originY + y * tileH;
 
             if (!zone.explored[idx]) {
               ctx.fillStyle = '#03080b';
-              ctx.fillRect(sx, sy, tSize, tSize);
+              ctx.fillRect(sx, sy, tileW, tileH);
               continue;
             }
 
             const dist = Math.hypot(x - zone.playerX, y - zone.playerY);
-            const inSight = dist <= sightRadius + 0.35;
-            const alpha = inSight ? 1.0 : 0.4;
-
+            const alpha = dist <= sightRadius + 0.35 ? 1.0 : 0.42;
             const tk = zone.tiles[idx];
-            const sp = ZONE_TILE_SPRITES[tk];
-            blitPixelSprite(
-              ctx,
-              sp.grid,
-              sp.palette,
-              `ztile_${tk}`,
-              sx + tSize / 2,
-              sy + tSize / 2,
-              tSize,
-              alpha,
-            );
-
-            ctx.strokeStyle = 'rgba(45, 212, 191, 0.05)';
-            ctx.lineWidth = 1;
-            ctx.strokeRect(sx, sy, tSize, tSize);
+            const sp = ZONE_TILE_SPRITES_16X32[tk];
+            blitTallTile(ctx, sp.grid, sp.palette, `zt32_${tk}`, sx, sy, tileW, tileH, alpha);
           }
         }
 
-        // 2. Render Planned Auto-Walk Breadcrumb Path + Target Reticle!
+        // 2. Auto-Walk Breadcrumb Dots & Target Reticle
         const plan = autoLocalPathRef.current;
         if (plan) {
           for (let i = 0; i < plan.steps.length; i++) {
             const step = plan.steps[i];
-            const sx = originX + step.x * tSize;
-            const sy = originY + step.y * tSize;
+            const sx = originX + step.x * tileW;
+            const sy = originY + step.y * tileH;
             const isLast = i === plan.steps.length - 1;
-            ctx.fillStyle = isLast ? 'rgba(163, 230, 53, 0.88)' : 'rgba(45, 212, 191, 0.65)';
+            ctx.fillStyle = isLast ? 'rgba(163, 230, 53, 0.9)' : 'rgba(45, 212, 191, 0.65)';
             const dot = isLast ? 6 : 4;
-            ctx.fillRect(sx + tSize / 2 - dot / 2, sy + tSize / 2 - dot / 2, dot, dot);
+            ctx.fillRect(sx + tileW / 2 - dot / 2, sy + tileH * 0.65 - dot / 2, dot, dot);
           }
-          // Highlight the tapped NPC/Prop/Enemy/Tile destination
-          const tx = originX + plan.targetX * tSize;
-          const ty = originY + plan.targetY * tSize;
-          ctx.strokeStyle =
-            plan.targetKind === 'enemy'
-              ? `rgba(255, 77, 109, ${0.65 + pulse * 0.35})`
-              : `rgba(163, 230, 53, ${0.65 + pulse * 0.35})`;
-          ctx.lineWidth = 2;
-          ctx.strokeRect(tx + 1, ty + 1, tSize - 2, tSize - 2);
         }
 
-        // 3. Interactive Props
+        // 3. Interactive Props (grounded cleanly on the floor half of the 16x32 cell)
         for (const prop of zone.props) {
           const idx = tileIndex(prop.x, prop.y, zone.width);
           if (!zone.explored[idx]) continue;
-          const sx = originX + prop.x * tSize;
-          const sy = originY + prop.y * tSize;
+          const sx = originX + prop.x * tileW;
+          const sy = originY + prop.y * tileH;
+          if (sx + tileW < 0 || sx > vw || sy + tileH < 0 || sy > vh) continue;
+
           const ps = ZONE_PROP_SPRITES[prop.kind];
+          const drawW = tileW * 0.96;
+          const drawH = tileW * 1.15;
           blitPixelSprite(
             ctx,
             ps.grid,
             ps.palette,
             `zprop_${prop.kind}`,
-            sx + tSize / 2,
-            sy + tSize / 2,
-            tSize * 0.94,
-            prop.used ? 0.35 : 1,
+            sx + tileW / 2,
+            sy + tileH - drawH / 2 - 2,
+            drawW,
+            prop.used ? 0.32 : 1,
+            drawH,
           );
           const isAdj = Math.abs(prop.x - zone.playerX) + Math.abs(prop.y - zone.playerY) === 1;
-          if (isAdj || (!prop.used && (prop.kind === 'chest' || prop.kind === 'war_cache' || prop.kind === 'lore_tablet' || prop.kind === 'sarcophagus'))) {
+          if (isAdj || (!prop.used && ['chest', 'war_cache', 'caravan_crate', 'lore_tablet', 'spring_well'].includes(prop.kind))) {
             ctx.strokeStyle = isAdj
-              ? `rgba(163, 230, 53, ${0.7 + pulse * 0.3})`
+              ? `rgba(163, 230, 53, ${0.75 + pulse * 0.25})`
               : `rgba(163, 230, 53, ${0.35 + pulse * 0.4})`;
-            ctx.lineWidth = isAdj ? 2 : 1.4;
-            ctx.strokeRect(sx + 1, sy + 1, tSize - 2, tSize - 2);
+            ctx.lineWidth = isAdj ? 2 : 1.2;
+            ctx.strokeRect(sx + 1, sy + tileH - drawH - 3, tileW - 2, drawH + 2);
           }
         }
 
-        // 4. Living Wandering NPCs, Following Companions & Patrolling Monsters
+        // 4. Wandering NPCs, Following Companions & Enemy Squads (tall grounded RPG proportions!)
         for (const actor of zone.actors) {
           if (!actor.alive) continue;
           const dist = Math.hypot(actor.x - zone.playerX, actor.y - zone.playerY);
@@ -562,80 +588,125 @@ export function HexMapCanvas({
           if (!zone.explored[idx]) continue;
           if (actor.kind === 'enemy' && dist > sightRadius + 0.5) continue;
 
-          const sx = originX + actor.x * tSize;
-          const sy = originY + actor.y * tSize;
-          const isAdj = Math.abs(actor.x - zone.playerX) + Math.abs(actor.y - zone.playerY) === 1;
+          const sx = originX + actor.x * tileW;
+          const sy = originY + actor.y * tileH;
+          if (sx + tileW < 0 || sx > vw || sy + tileH < 0 || sy > vh) continue;
+
+          const entW = tileW * 0.98;
+          const entH = tileW * 1.38;
+          const entCy = sy + tileH - entH / 2 - 2;
+
+          // Ground shadow under feet
+          ctx.fillStyle = 'rgba(0, 0, 0, 0.55)';
+          ctx.fillRect(sx + 2, sy + tileH - 5, tileW - 4, 4);
 
           if (actor.kind === 'npc' && actor.race) {
             const sp = RACE_SPRITES[actor.race];
-            blitPixelSprite(ctx, sp.grid, sp.palette, `zn_race_${actor.race}`, sx + tSize / 2, sy + tSize / 2, tSize * 0.95, 1);
+            blitPixelSprite(ctx, sp.grid, sp.palette, `zn_race_${actor.race}`, sx + tileW / 2, entCy, entW, 1, entH);
             ctx.fillStyle = '#2dd4bf';
-            ctx.fillRect(sx + tSize - 6, sy + 2, 4, 4);
-            if (isAdj) {
-              ctx.strokeStyle = `rgba(45, 212, 191, ${0.7 + pulse * 0.3})`;
-              ctx.lineWidth = 2;
-              ctx.strokeRect(sx + 1, sy + 1, tSize - 2, tSize - 2);
-            }
+            ctx.fillRect(sx + tileW - 5, sy + tileH - entH - 3, 4, 4);
           } else if (actor.kind === 'companion' && actor.race) {
             const sp = RACE_SPRITES[actor.race];
-            blitPixelSprite(ctx, sp.grid, sp.palette, `zc_race_${actor.race}`, sx + tSize / 2, sy + tSize / 2, tSize * 0.95, 1);
+            blitPixelSprite(ctx, sp.grid, sp.palette, `zc_race_${actor.race}`, sx + tileW / 2, entCy, entW, 1, entH);
             ctx.strokeStyle = '#a3e635';
-            ctx.lineWidth = 1.5;
-            ctx.strokeRect(sx + 1, sy + 1, tSize - 2, tSize - 2);
+            ctx.lineWidth = 1.4;
+            ctx.strokeRect(sx + 1, sy + tileH - entH - 3, tileW - 2, entH + 2);
           } else if (actor.kind === 'enemy') {
             const cat = actor.enemyCategory ?? 'biome';
             const sp = ENEMY_SPRITES[cat] ?? ENEMY_SPRITES.biome;
             const pal = enemyPaletteFor(actor);
-            blitPixelSprite(
-              ctx,
-              sp.grid,
-              pal,
-              `ze_${cat}_${actor.enemyMaterial ?? 'std'}`,
-              sx + tSize / 2,
-              sy + tSize / 2,
-              tSize * (actor.isBoss ? 1.08 : 0.96),
-              1,
-            );
-            ctx.strokeStyle = `rgba(255, 77, 109, ${0.45 + pulse * 0.5})`;
-            ctx.lineWidth = isAdj || actor.isBoss ? 2.2 : 1.4;
-            ctx.strokeRect(sx + 1, sy + 1, tSize - 2, tSize - 2);
+            const scale = actor.isBoss ? 1.12 : 1.0;
+            blitPixelSprite(ctx, sp.grid, pal, `ze_${cat}_${actor.enemyMaterial ?? 'std'}`, sx + tileW / 2, entCy, entW * scale, 1, entH * scale);
+            ctx.strokeStyle = `rgba(255, 77, 109, ${0.5 + pulse * 0.5})`;
+            ctx.lineWidth = actor.isBoss ? 2.2 : 1.4;
+            ctx.strokeRect(sx + 1, sy + tileH - entH - 3, tileW - 2, entH + 2);
           }
         }
 
-        // 5. Player Hero Sprite with Qud Lime Reticle
-        const px = originX + zone.playerX * tSize;
-        const py = originY + zone.playerY * tSize;
+        // 5. OUTDOOR PITCHED BUILDING ROOFS + SIGNBOARDS (Lift automatically when Hero enters the building!)
+        for (const b of zone.buildings ?? []) {
+          if (isPlayerInsideBuilding(zone, b)) continue;
+
+          // Check if any tile of this building is explored
+          let anyExplored = false;
+          for (let by = b.y; by < b.y + b.h && !anyExplored; by++) {
+            for (let bx = b.x; bx < b.x + b.w; bx++) {
+              if (zone.explored[tileIndex(bx, by, zone.width)]) {
+                anyExplored = true;
+                break;
+              }
+            }
+          }
+          if (!anyExplored) continue;
+
+          const roofSp = ZONE_ROOF_SPRITES_16X32[b.roof];
+          // Cover the top walls and interior with continuous pitched roof tiles,
+          // leaving the south facade wall (by === b.y + b.h - 1) visible so its roof-eave + windows + arched doorway shine!
+          for (let by = b.y; by < b.y + b.h - 1; by++) {
+            for (let bx = b.x; bx < b.x + b.w; bx++) {
+              if (bx === b.doorX && by === b.doorY) continue;
+              const sx = originX + bx * tileW;
+              const sy = originY + by * tileH;
+              if (sx + tileW < 0 || sx > vw || sy + tileH < 0 || sy > vh) continue;
+              blitTallTile(ctx, roofSp.grid, roofSp.palette, `zroof_${b.roof}`, sx, sy, tileW, tileH, 0.96);
+            }
+          }
+
+          // Crisp roof ridge border & rooftop signboard badge!
+          const rx = originX + b.x * tileW;
+          const ry = originY + b.y * tileH;
+          const rw = b.w * tileW;
+          const rh = (b.h - 1) * tileH;
+          ctx.strokeStyle = b.roof === 'roof_chrome' ? 'rgba(94, 234, 212, 0.55)' : b.roof === 'roof_wood' ? 'rgba(244, 162, 97, 0.55)' : 'rgba(110, 196, 192, 0.45)';
+          ctx.lineWidth = 1.5;
+          ctx.strokeRect(rx + 0.5, ry + 0.5, rw - 1, rh - 1);
+
+          if (tileW >= 15) {
+            ctx.font = 'bold 11px "Noto Sans TC", sans-serif';
+            ctx.textAlign = 'center';
+            const label = b.name;
+            const tw = ctx.measureText(label).width + 10;
+            const lx = rx + rw / 2;
+            const ly = ry + rh / 2 + 4;
+            ctx.fillStyle = 'rgba(4, 13, 17, 0.88)';
+            ctx.fillRect(lx - tw / 2, ly - 12, tw, 16);
+            ctx.strokeStyle = 'rgba(163, 230, 53, 0.65)';
+            ctx.lineWidth = 1;
+            ctx.strokeRect(lx - tw / 2, ly - 12, tw, 16);
+            ctx.fillStyle = '#e2f0ec';
+            ctx.fillText(label, lx, ly);
+          }
+        }
+
+        // 6. Player Hero Sprite (always drawn on top so hero stays visible even under eaves!)
+        const px = originX + zone.playerX * tileW;
+        const py = originY + zone.playerY * tileH;
+        const heroW = tileW * 1.04;
+        const heroH = tileW * 1.44;
         const heroSp = RACE_SPRITES[wState.hero.race];
-        ctx.fillStyle = 'rgba(4, 13, 17, 0.55)';
-        ctx.fillRect(px, py, tSize, tSize);
+        ctx.fillStyle = 'rgba(0, 0, 0, 0.6)';
+        ctx.fillRect(px + 2, py + tileH - 5, tileW - 4, 4);
         blitPixelSprite(
           ctx,
           heroSp.grid,
           heroSp.palette,
           `zh_hero_${wState.hero.race}`,
-          px + tSize / 2,
-          py + tSize / 2,
-          tSize * 0.98,
+          px + tileW / 2,
+          py + tileH - heroH / 2 - 2,
+          heroW,
           1,
+          heroH,
         );
-        ctx.strokeStyle = `rgba(163, 230, 53, ${0.7 + pulse * 0.3})`;
+        ctx.strokeStyle = `rgba(163, 230, 53, ${0.75 + pulse * 0.25})`;
         ctx.lineWidth = 2;
-        ctx.strokeRect(px + 1, py + 1, tSize - 2, tSize - 2);
-
-        if (zone.depth === 0) {
-          ctx.fillStyle = 'rgba(45, 212, 191, 0.45)';
-          ctx.font = 'bold 11px "JetBrains Mono", monospace';
-          ctx.textAlign = 'center';
-          ctx.fillText('▲ 北界荒野', originX + mapW / 2, Math.max(14, originY - 5));
-          ctx.fillText('▼ 南界荒野', originX + mapW / 2, Math.min(vh - 6, originY + mapH + 14));
-        }
+        ctx.strokeRect(px + 1, py + tileH - heroH - 3, tileW - 2, heroH + 2);
 
         ctx.restore();
         rafId = requestAnimationFrame(render);
         return;
       }
 
-      // ==================== RENDER MODE B: INFINITE CONTINENTAL OVERWORLD MAP ====================
+      // ==================== RENDER MODE B: RICH DENSE CONTINENTAL OVERWORLD ====================
       const size = overworldCamRef.current.zoom;
       const camX = overworldCamRef.current.x;
       const camY = overworldCamRef.current.y;
@@ -662,33 +733,14 @@ export function HexMapCanvas({
           const isHover = hoverOverworldCoordRef.current?.q === q && hoverOverworldCoordRef.current?.r === r;
 
           if (!discovered) {
-            // Render infinite uncharted continental biome relief (Caves of Qud dark-atlas cartography!)
             const ub = getBaseBiome(wState.seed, q, r);
-            const ubInfo = BIOME_INFO[ub.biome];
-            ctx.fillStyle = ubInfo.fillHex;
+            ctx.fillStyle = BIOME_INFO[ub.biome].fillHex;
             ctx.fillRect(sx, sy, size, size);
-            // Muted ancient-atlas fog veil so explored lands shine brightly by contrast
             ctx.fillStyle = markedLabel ? 'rgba(12, 35, 42, 0.45)' : 'rgba(4, 11, 15, 0.62)';
             ctx.fillRect(sx, sy, size, size);
-
-            if (size >= 20) {
-              const ubSp = BIOME_SPRITES[ub.biome];
-              blitPixelSprite(
-                ctx,
-                ubSp.grid,
-                ubSp.palette,
-                `ow_ubio_${ub.biome}`,
-                sx + size / 2,
-                sy + size / 2,
-                size * 0.86,
-                0.22,
-              );
-            }
-
             ctx.strokeStyle = markedLabel ? 'rgba(163, 230, 53, 0.65)' : 'rgba(45, 212, 191, 0.1)';
             ctx.lineWidth = markedLabel ? 1.5 : 1;
             ctx.strokeRect(sx + 0.5, sy + 0.5, size - 1, size - 1);
-
             if (markedLabel) {
               ctx.fillStyle = `rgba(163, 230, 53, ${0.65 + pulse * 0.35})`;
               ctx.fillRect(sx + size / 2 - 4, sy + size / 2 - 4, 8, 8);
@@ -697,26 +749,14 @@ export function HexMapCanvas({
           }
 
           const tile = getHexTile(wState, q, r);
-          const bInfo = BIOME_INFO[tile.biome];
-
-          ctx.fillStyle = bInfo.fillHex;
+          ctx.fillStyle = BIOME_INFO[tile.biome].fillHex;
           ctx.fillRect(sx, sy, size, size);
 
           if (size >= 16) {
             const bSprite = BIOME_SPRITES[tile.biome];
-            blitPixelSprite(
-              ctx,
-              bSprite.grid,
-              bSprite.palette,
-              `ow_bio_${tile.biome}`,
-              sx + size / 2,
-              sy + size / 2,
-              size * 0.92,
-              tile.site ? 0.28 : 0.85,
-            );
+            blitPixelSprite(ctx, bSprite.grid, bSprite.palette, `ow_bio_${tile.biome}`, sx + size / 2, sy + size / 2, size * 0.92, tile.site ? 0.25 : 0.85);
           }
 
-          // Sprawling Faction Realm Color Wash & Borders!
           if (tile.controllingFactionId && factionColors.has(tile.controllingFactionId)) {
             const fCol = factionColors.get(tile.controllingFactionId)!;
             ctx.fillStyle = `${fCol}22`;
@@ -725,7 +765,7 @@ export function HexMapCanvas({
             ctx.lineWidth = size >= 24 ? 1.4 : 1;
             ctx.strokeRect(sx + 0.5, sy + 0.5, size - 1, size - 1);
           } else {
-            ctx.strokeStyle = 'rgba(45, 212, 191, 0.16)';
+            ctx.strokeStyle = 'rgba(45, 212, 191, 0.15)';
             ctx.lineWidth = 1;
             ctx.strokeRect(sx + 0.5, sy + 0.5, size - 1, size - 1);
           }
@@ -738,30 +778,21 @@ export function HexMapCanvas({
 
           if (tile.site) {
             const sp = SITE_SPRITES[tile.site.type];
-            blitPixelSprite(
-              ctx,
-              sp.grid,
-              sp.palette,
-              `ow_site_${tile.site.type}`,
-              sx + size / 2,
-              sy + size / 2 - (size >= 30 ? 2 : 0),
-              Math.max(12, size * 0.86),
-              1,
-            );
+            blitPixelSprite(ctx, sp.grid, sp.palette, `ow_site_${tile.site.type}`, sx + size / 2, sy + size / 2 - (size >= 28 ? 2 : 0), Math.max(13, size * 0.86), 1);
             const showLabel =
-              size >= 30 ||
-              (size >= 20 && (tile.site.type === 'citadel' || tile.site.type === 'titan_lair' || tile.site.type === 'corrupted_citadel'));
+              size >= 28 ||
+              (size >= 18 && (tile.site.type === 'citadel' || tile.site.type === 'titan_lair' || tile.site.type === 'town'));
             if (showLabel) {
-              ctx.font = `600 ${size >= 30 ? 10 : 9}px "JetBrains Mono", "Noto Sans TC", monospace`;
+              ctx.font = `600 ${size >= 28 ? 10 : 9}px "Noto Sans TC", sans-serif`;
               ctx.textAlign = 'center';
-              const label = tile.site.name.slice(0, size >= 30 ? 6 : 4);
+              const label = tile.site.name.slice(0, size >= 28 ? 5 : 4);
               const tw = ctx.measureText(label).width + 6;
-              ctx.fillStyle = 'rgba(4, 13, 17, 0.92)';
+              ctx.fillStyle = 'rgba(4, 13, 17, 0.9)';
               ctx.fillRect(sx + size / 2 - tw / 2, sy + size - 13, tw, 12);
               ctx.fillStyle =
-                tile.site.type === 'titan_lair' || tile.site.type === 'corrupted_citadel'
+                tile.site.type === 'titan_lair' || tile.site.type === 'bandit_camp'
                   ? '#ff8fa3'
-                  : tile.site.type === 'citadel'
+                  : tile.site.type === 'citadel' || tile.site.type === 'oasis_spring'
                     ? '#a3e635'
                     : '#e2f0ec';
               ctx.fillText(label, sx + size / 2, sy + size - 4);
@@ -769,33 +800,22 @@ export function HexMapCanvas({
           }
 
           if (tile.activeWar) {
-            blitPixelSprite(
-              ctx,
-              WAR_SABERS_SPRITE.grid,
-              WAR_SABERS_SPRITE.palette,
-              'ow_war',
-              sx + size - Math.max(6, size * 0.26),
-              sy + Math.max(6, size * 0.26),
-              Math.max(12, size * 0.45),
-              1,
-            );
+            blitPixelSprite(ctx, WAR_SABERS_SPRITE.grid, WAR_SABERS_SPRITE.palette, 'ow_war', sx + size - Math.max(6, size * 0.25), sy + Math.max(6, size * 0.25), Math.max(12, size * 0.45), 1);
           }
 
-          if (isAdj) {
-            ctx.strokeStyle = isHover ? 'rgba(163, 230, 53, 0.98)' : 'rgba(163, 230, 53, 0.4)';
-            ctx.lineWidth = isHover ? 2.5 : 1.5;
-            ctx.strokeRect(sx + 1.5, sy + 1.5, size - 3, size - 3);
+          if (isAdj && isHover) {
+            ctx.strokeStyle = 'rgba(163, 230, 53, 0.98)';
+            ctx.lineWidth = 2;
+            ctx.strokeRect(sx + 1, sy + 1, size - 2, size - 2);
           }
         }
       }
 
-      // Draw Overworld Auto-Walk Dots
+      // Overworld Auto-March Breadcrumbs
       for (const hStep of autoOverworldPathRef.current) {
         const sp = hexToPixel(hStep.q, hStep.r, size);
-        const sx = Math.round(sp.x - camX + vw / 2);
-        const sy = Math.round(sp.y - camY + vh / 2);
         ctx.fillStyle = 'rgba(163, 230, 53, 0.85)';
-        ctx.fillRect(sx - 3, sy - 3, 6, 6);
+        ctx.fillRect(Math.round(sp.x - camX + vw / 2 - 3), Math.round(sp.y - camY + vh / 2 - 3), 6, 6);
       }
 
       // Hero Sprite on Overworld
@@ -803,10 +823,10 @@ export function HexMapCanvas({
       const hx = Math.round(hp.x - camX + vw / 2 - size / 2);
       const hy = Math.round(hp.y - camY + vh / 2 - size / 2);
       const heroSp = RACE_SPRITES[wState.hero.race];
-      ctx.fillStyle = 'rgba(4, 13, 17, 0.75)';
+      ctx.fillStyle = 'rgba(4, 13, 17, 0.78)';
       ctx.fillRect(hx + 2, hy + 2, size - 4, size - 4);
-      blitPixelSprite(ctx, heroSp.grid, heroSp.palette, `ow_hero_${wState.hero.race}`, hx + size / 2, hy + size / 2, size * 0.82, 1);
-      ctx.strokeStyle = `rgba(163, 230, 53, ${0.7 + pulse * 0.3})`;
+      blitPixelSprite(ctx, heroSp.grid, heroSp.palette, `ow_hero_${wState.hero.race}`, hx + size / 2, hy + size / 2, size * 0.84, 1);
+      ctx.strokeStyle = `rgba(163, 230, 53, ${0.75 + pulse * 0.25})`;
       ctx.lineWidth = 2.4;
       ctx.strokeRect(hx + 1, hy + 1, size - 2, size - 2);
 
@@ -826,31 +846,21 @@ export function HexMapCanvas({
   const currentOverworldTile = getHexTile(world, hero.hex.q, hero.hex.r);
   const nearbyInteractables = isLocal && zone ? getAdjacentInteractables(zone) : [];
   const primaryNearby = nearbyInteractables[0] ?? null;
+  const isSettlement = Boolean(
+    currentOverworldTile.site && SITE_TYPE_LABELS[currentOverworldTile.site.type].category === 'settlement',
+  );
 
   const adjustZoom = (delta: number) => {
     if (isLocal) {
-      const next = Math.max(18, Math.min(54, localZoomRef.current + delta));
-      localZoomRef.current = next;
-      setZoomUi(next);
+      localTileWRef.current = Math.max(13, Math.min(32, localTileWRef.current + delta));
     } else {
       const oldZ = overworldCamRef.current.zoom;
-      const nextZ = Math.max(14, Math.min(64, oldZ + delta));
+      const nextZ = Math.max(14, Math.min(60, oldZ + delta * 2));
       const ratio = nextZ / oldZ;
       overworldCamRef.current.x *= ratio;
       overworldCamRef.current.y *= ratio;
       overworldCamRef.current.zoom = nextZ;
-      setZoomUi(nextZ);
     }
-  };
-
-  const toggleContinentalZoom = () => {
-    const oldZ = overworldCamRef.current.zoom;
-    const nextZ = oldZ <= 20 ? getDefaultOverworldZoom() : 16;
-    const ratio = nextZ / oldZ;
-    overworldCamRef.current.x *= ratio;
-    overworldCamRef.current.y *= ratio;
-    overworldCamRef.current.zoom = nextZ;
-    setZoomUi(nextZ);
   };
 
   const handlePointerDown = (e: React.PointerEvent) => {
@@ -860,7 +870,7 @@ export function HexMapCanvas({
       pinchRef.current = {
         active: true,
         startDist: Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y),
-        startZoom: isLocal ? localZoomRef.current : overworldCamRef.current.zoom,
+        startZoom: isLocal ? localTileWRef.current : overworldCamRef.current.zoom,
       };
       dragRef.current.active = false;
       dragRef.current.moved = true;
@@ -889,22 +899,19 @@ export function HexMapCanvas({
       if (pinchRef.current.startDist > 10) {
         const next = Math.round(pinchRef.current.startZoom * (dist / pinchRef.current.startDist));
         if (isLocal) {
-          localZoomRef.current = Math.max(18, Math.min(54, next));
-          setZoomUi(localZoomRef.current);
+          localTileWRef.current = Math.max(13, Math.min(32, next));
         } else {
           const oldZ = overworldCamRef.current.zoom;
-          const clamped = Math.max(14, Math.min(64, next));
+          const clamped = Math.max(14, Math.min(60, next));
           const ratio = clamped / oldZ;
           overworldCamRef.current.x *= ratio;
           overworldCamRef.current.y *= ratio;
           overworldCamRef.current.zoom = clamped;
-          setZoomUi(clamped);
         }
       }
       return;
     }
 
-    // Free 1-finger panning in BOTH Local Zone AND Overworld!
     if (dragRef.current.active) {
       const dx = e.clientX - dragRef.current.startX;
       const dy = e.clientY - dragRef.current.startY;
@@ -912,9 +919,10 @@ export function HexMapCanvas({
         dragRef.current.moved = true;
         if (isLocal && zone && containerRef.current) {
           const rect = containerRef.current.getBoundingClientRect();
-          const tSize = localZoomRef.current;
-          const maxPanX = Math.max(0, zone.width * tSize - rect.width + 64);
-          const maxPanY = Math.max(0, zone.height * tSize - rect.height + 64);
+          const tileW = localTileWRef.current;
+          const tileH = tileW * 2;
+          const maxPanX = Math.max(0, zone.width * tileW - rect.width + 64);
+          const maxPanY = Math.max(0, zone.height * tileH - rect.height + 64);
           localPanRef.current = {
             x: Math.max(-maxPanX, Math.min(maxPanX, dragRef.current.panX + dx)),
             y: Math.max(-maxPanY, Math.min(maxPanY, dragRef.current.panY + dy)),
@@ -927,27 +935,10 @@ export function HexMapCanvas({
       }
     }
 
-    if (!containerRef.current) return;
-    const rect = containerRef.current.getBoundingClientRect();
-    const sx = e.clientX - rect.left;
-    const sy = e.clientY - rect.top;
-
-    if (isLocal && zone) {
-      const { originX, originY, tSize } = computeLocalOrigin(rect.width, rect.height, zone);
-      const tx = Math.floor((sx - originX) / tSize);
-      const ty = Math.floor((sy - originY) / tSize);
-      const actor = zone.actors.find((a) => a.alive && a.x === tx && a.y === ty);
-      const prop: ZoneProp | undefined = zone.props.find((p) => p.x === tx && p.y === ty);
-      if (actor) {
-        setHoveredLocalLabel(`${actor.kind === 'enemy' ? '敵對：' : actor.kind === 'companion' ? '隨從：' : '居民：'}${actor.name}`);
-      } else if (prop) {
-        setHoveredLocalLabel(`${prop.label}${prop.used ? '（已探索）' : ''}`);
-      } else {
-        setHoveredLocalLabel(null);
-      }
-    } else {
-      const wx = sx - rect.width / 2 + overworldCamRef.current.x;
-      const wy = sy - rect.height / 2 + overworldCamRef.current.y;
+    if (!isLocal && containerRef.current) {
+      const rect = containerRef.current.getBoundingClientRect();
+      const wx = e.clientX - rect.left - rect.width / 2 + overworldCamRef.current.x;
+      const wy = e.clientY - rect.top - rect.height / 2 + overworldCamRef.current.y;
       const h = pixelToHex(wx, wy, overworldCamRef.current.zoom);
       hoverOverworldCoordRef.current = h;
       setHoveredOverworld(world.discovered[coordKey(h)] ? getHexTile(world, h.q, h.r) : null);
@@ -967,23 +958,11 @@ export function HexMapCanvas({
     const sy = e.clientY - rect.top;
 
     if (isLocal && zone) {
-      const { originX, originY, tSize } = computeLocalOrigin(rect.width, rect.height, zone);
-      const tx = Math.floor((sx - originX) / tSize);
-      const ty = Math.floor((sy - originY) / tSize);
+      const { originX, originY, tileW, tileH } = computeLocalOrigin(rect.width, rect.height, zone);
+      const tx = Math.floor((sx - originX) / tileW);
+      const ty = Math.floor((sy - originY) / tileH);
 
-      // Tapped outside the map frame -> cross edge if standing near border, otherwise cancel walk
-      if (tx < 0 || tx >= zone.width || ty < 0 || ty >= zone.height) {
-        if (zone.depth === 0) {
-          const dx = tx < 0 ? -1 : tx >= zone.width ? 1 : 0;
-          const dy = ty < 0 ? -1 : ty >= zone.height ? 1 : 0;
-          if (dx !== 0 || dy !== 0) {
-            manualStep(dx !== 0 ? dx : 0, dx === 0 ? dy : 0);
-          }
-        }
-        return;
-      }
-
-      // Tapped own hero tile -> interact with standing stairs or stop auto-walk
+      if (tx < 0 || tx >= zone.width || ty < 0 || ty >= zone.height) return;
       if (tx === zone.playerX && ty === zone.playerY) {
         cancelAutoWalk();
         const tk = zone.tiles[tileIndex(zone.playerX, zone.playerY, zone.width)];
@@ -991,42 +970,7 @@ export function HexMapCanvas({
         else if (tk === 'stairs_up') ascendLocalStairs();
         return;
       }
-
-      // 4-Way BFS Pathfinding!
-      // Tapping an NPC/Prop/Enemy:
-      //  - If ALREADY standing right next to it -> interact immediately!
-      //  - If further away -> auto-walk smoothly right up next to it!
-      const plan = findLocalZonePath(zone, tx, ty);
-      if (!plan) {
-        // Fallback: if tapped beyond fog-of-war or unreachable wall, take 1 directional step toward tap
-        const dx = tx - zone.playerX;
-        const dy = ty - zone.playerY;
-        if (Math.abs(dx) >= Math.abs(dy)) manualStep(dx > 0 ? 1 : -1, 0);
-        else manualStep(0, dy > 0 ? 1 : -1);
-        return;
-      }
-
-      if (plan.alreadyAdjacent) {
-        cancelAutoWalk();
-        if (plan.targetKind === 'npc' || plan.targetKind === 'prop' || plan.targetKind === 'enemy') {
-          stepLocal(plan.targetX - zone.playerX, plan.targetY - zone.playerY);
-        } else if (plan.targetKind === 'stairs') {
-          const tk = zone.tiles[tileIndex(zone.playerX, zone.playerY, zone.width)];
-          if (tk === 'stairs_down') descendLocalStairs();
-          else if (tk === 'stairs_up') ascendLocalStairs();
-        }
-        return;
-      }
-
-      if (plan.steps.length === 1 && plan.targetKind === 'tile') {
-        cancelAutoWalk();
-        stepLocal(plan.steps[0].x - zone.playerX, plan.steps[0].y - zone.playerY);
-        return;
-      }
-
-      // Start smooth step-by-step auto-walk right up next to the target!
-      autoLocalPathRef.current = plan;
-      setIsAutoWalking(true);
+      startLocalWalkTo(tx, ty);
     } else {
       const wx = sx - rect.width / 2 + overworldCamRef.current.x;
       const wy = sy - rect.height / 2 + overworldCamRef.current.y;
@@ -1038,144 +982,181 @@ export function HexMapCanvas({
         cancelAutoWalk();
         moveToHex(clicked);
       } else if (hexDistance(hero.hex, clicked) <= 24) {
-        // Tap ANYWHERE across the continent (charted or uncharted!) to auto-march there!
-        const line = hexLine(hero.hex, clicked).slice(1);
-        if (line.length > 0) {
-          autoOverworldPathRef.current = line;
-          setIsAutoWalking(true);
-        }
+        const tInfo = world.discovered[coordKey(clicked)] ? getHexTile(world, clicked.q, clicked.r) : null;
+        startOverworldMarchTo(clicked, tInfo?.site?.name ?? `遠方疆域 (${clicked.q},${clicked.r})`);
       }
     }
   };
 
   const inspectedOverworld = hoveredOverworld ?? currentOverworldTile;
+  const localDir = showDirectory && isLocal && zone ? getZoneDirectory(zone) : [];
+  const overworldDir = showDirectory && !isLocal ? listNearbyOverworldLandmarks(world, 14) : [];
 
   return (
     <div
       ref={containerRef}
-      className="relative flex-1 h-full overflow-hidden select-none touch-none cursor-pointer"
+      className="relative flex-1 h-full overflow-hidden select-none touch-none"
       onPointerDown={handlePointerDown}
       onPointerMove={handlePointerMove}
       onPointerUp={handlePointerUp}
       onPointerCancel={handlePointerUp}
       onWheel={(e) => {
         e.preventDefault();
-        adjustZoom(e.deltaY < 0 ? 4 : -4);
+        adjustZoom(e.deltaY < 0 ? 2 : -2);
       }}
     >
       <canvas ref={canvasRef} className="w-full h-full block pixelated" />
 
-      {/* Mobile Compact Vital Mini-HUD Strip (< lg) */}
-      <div className="lg:hidden pointer-events-none absolute top-1.5 inset-x-2 flex justify-center">
-        <div className="qud-panel px-2.5 py-1 text-[11px] font-numeric flex items-center gap-2 shadow-lg border-teal-400/50">
-          <span className="text-lime-400 inline-flex items-center gap-0.5 font-bold">
-            <Heart className="w-3 h-3" /> {hero.hp}/{hero.maxHp}
-          </span>
-          <span className="text-teal-300 inline-flex items-center gap-0.5">
-            <Zap className="w-3 h-3" /> {hero.stamina}
-          </span>
-          <span className="text-fuchsia-400 inline-flex items-center gap-0.5">
-            <Flame className="w-3 h-3" /> {hero.corruption}
-          </span>
-          <span className="text-[#f4a261] inline-flex items-center gap-0.5">
-            <Coins className="w-3 h-3" /> {hero.gold}
-          </span>
-          <span className="text-teal-100 inline-flex items-center gap-0.5">
-            <Utensils className="w-3 h-3" /> {hero.consumables.rations}
-          </span>
+      {/* Top Vital Strip + Location & World Switch */}
+      <div
+        className="absolute top-2 inset-x-2 flex flex-col gap-1.5 pointer-events-none"
+        onPointerDown={(e) => e.stopPropagation()}
+      >
+        <div className="qud-panel px-2.5 py-1.5 text-xs flex items-center justify-between gap-2 shadow-lg border-teal-400/55">
+          <div className="flex items-center gap-2.5 flex-wrap">
+            <span className="text-lime-400 inline-flex items-center gap-0.5 font-bold">
+              <Heart className="w-3.5 h-3.5" /> {hero.hp}/{hero.maxHp}
+            </span>
+            <span className="text-teal-300 inline-flex items-center gap-0.5 font-bold">
+              <Zap className="w-3.5 h-3.5" /> {hero.stamina}
+            </span>
+            <span className="text-fuchsia-400 inline-flex items-center gap-0.5">
+              <Flame className="w-3.5 h-3.5" /> {hero.corruption}
+            </span>
+            <span className="text-[#f4a261] inline-flex items-center gap-0.5 font-bold">
+              <Coins className="w-3.5 h-3.5" /> {hero.gold}
+            </span>
+            <span className="text-teal-100 inline-flex items-center gap-0.5">
+              <Utensils className="w-3.5 h-3.5" /> {hero.consumables.rations}
+            </span>
+          </div>
+          <div className="pointer-events-auto flex items-center gap-1 shrink-0">
+            <button
+              type="button"
+              onClick={() => adjustZoom(2)}
+              className="p-1 bg-[#040d11] border border-teal-500/45 text-teal-300 cursor-pointer"
+              aria-label="放大地圖"
+            >
+              <ZoomIn className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => adjustZoom(-2)}
+              className="p-1 bg-[#040d11] border border-teal-500/45 text-teal-300 cursor-pointer"
+              aria-label="縮小地圖"
+            >
+              <ZoomOut className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
+
+        <div className="flex items-start justify-between gap-2">
+          <div className="qud-panel px-2.5 py-1.5 text-xs max-w-[65%] shadow">
+            {isLocal && zone ? (
+              <>
+                <div className="font-bold text-lime-300 truncate flex items-center gap-1">
+                  <DoorOpen className="w-3.5 h-3.5 text-teal-400 shrink-0" />
+                  <span className="truncate">{zone.title}</span>
+                </div>
+                <div className="text-[11px] text-teal-200/85 truncate">{zone.subtitle}</div>
+              </>
+            ) : (
+              <>
+                <div className="font-bold text-teal-200 truncate flex items-center gap-1">
+                  <Compass className="w-3.5 h-3.5 text-lime-400 shrink-0" />
+                  <span className="truncate">
+                    {inspectedOverworld.site ? inspectedOverworld.site.name : inspectedOverworld.regionName}
+                  </span>
+                </div>
+                <div className="text-[11px] text-teal-300/85 truncate">
+                  {BIOME_INFO[inspectedOverworld.biome].name}・已探明 {Object.keys(world.discovered).length} 格
+                </div>
+              </>
+            )}
+          </div>
+
+          <div className="pointer-events-auto flex flex-col gap-1 items-end">
+            <button
+              type="button"
+              onClick={() => {
+                cancelAutoWalk();
+                setShowDirectory(false);
+                toggleViewMode();
+              }}
+              className="qud-panel px-3 py-2 border-lime-400/80 text-lime-300 text-xs font-bold flex items-center gap-1.5 cursor-pointer shadow-lg active:scale-95"
+            >
+              {isLocal ? (
+                <>
+                  <Globe className="w-4 h-4 text-teal-300" />
+                  <span>大世界地圖</span>
+                </>
+              ) : (
+                <>
+                  <DoorOpen className="w-4 h-4 text-lime-400" />
+                  <span>踏入此區</span>
+                </>
+              )}
+            </button>
+            {(!isLocal || isLocalPanned) && (
+              <button
+                type="button"
+                onClick={() => (isLocal ? recenterLocalCamera() : focusCameraOn(world.hero.hex))}
+                className="qud-panel px-2.5 py-1 text-[11px] text-teal-200 flex items-center gap-1 cursor-pointer"
+              >
+                <LocateFixed className="w-3.5 h-3.5 text-lime-400" /> 回到主角
+              </button>
+            )}
+          </div>
         </div>
       </div>
 
-      {/* Top-Left Compact Zone / Overworld Readout */}
-      <div className="pointer-events-none absolute top-9 lg:top-3 left-2 lg:left-3 qud-panel px-2.5 py-1 lg:px-3.5 lg:py-2 text-[11px] lg:text-xs max-w-[54vw] lg:max-w-sm">
-        {isLocal && zone ? (
-          <>
-            <div className="flex items-center gap-1.5 text-lime-300 font-numeric font-bold">
-              <DoorOpen className="w-3.5 h-3.5 text-teal-400 shrink-0" />
-              <span className="truncate">{zone.title}</span>
-            </div>
-            <div className="hidden sm:block text-[10px] text-teal-200/85 mt-0.5">{zone.subtitle}</div>
-            {hoveredLocalLabel && (
-              <div className="text-[11px] font-bold text-[#f4a261] mt-0.5 border-t border-teal-500/30 pt-0.5 truncate">
-                ▸ {hoveredLocalLabel}
-              </div>
-            )}
-          </>
-        ) : (
-          <>
-            <div className="flex items-center gap-1.5 text-teal-300 font-numeric font-bold">
-              <Compass className="w-3.5 h-3.5 text-lime-400 shrink-0" />
-              <span className="truncate">{inspectedOverworld.regionName}</span>
-              <span className="text-[10px] text-[#f4a261]">
-                [{inspectedOverworld.q},{inspectedOverworld.r}]
-              </span>
-            </div>
-            <div className="text-[#e2f0ec] mt-0.5 truncate">
-              {BIOME_INFO[inspectedOverworld.biome].name} | T{inspectedOverworld.frontierTier}
-              {inspectedOverworld.site && (
-                <span className="text-lime-300 font-bold ml-1">
-                  · {inspectedOverworld.site.name}
-                </span>
-              )}
-            </div>
-            <div className="text-[10px] text-teal-400/90 font-numeric mt-0.5">
-              已探明 {Object.keys(world.discovered).length} 格・無限邊疆串流
-            </div>
-          </>
-        )}
-      </div>
-
-      {/* Top-Right World Map <-> Enter Building Toggle */}
-      <div
-        className="absolute top-9 lg:top-3 right-2 lg:right-3 flex flex-col gap-1 items-end"
-        onPointerDown={(e) => e.stopPropagation()}
-      >
-        <button
-          type="button"
-          onClick={() => {
-            cancelAutoWalk();
-            toggleViewMode();
-          }}
-          className="qud-panel px-2.5 py-1.5 lg:px-3 lg:py-2 border-lime-400/70 text-lime-300 hover:bg-teal-950/80 text-[11px] lg:text-xs font-numeric font-bold flex items-center gap-1.5 cursor-pointer shadow-lg"
-        >
-          {isLocal ? (
-            <>
-              <Globe className="w-3.5 h-3.5 lg:w-4 lg:h-4 text-teal-300" />
-              <span>[M] 大世界地圖</span>
-            </>
-          ) : (
-            <>
-              <DoorOpen className="w-3.5 h-3.5 lg:w-4 lg:h-4 text-lime-400" />
-              <span>[Enter] 踏入此區內部</span>
-            </>
-          )}
-        </button>
-
-        {onOpenAdventureTab && isLocal && currentOverworldTile.site && SITE_TYPE_LABELS[currentOverworldTile.site.type].category === 'settlement' && (
-          <button
-            type="button"
-            onClick={onOpenAdventureTab}
-            className="lg:hidden qud-panel px-2.5 py-1 border-[#f4a261]/70 text-[#f4a261] text-[10px] font-numeric font-bold cursor-pointer"
-          >
-            聚落選單 →
-          </button>
-        )}
-      </div>
-
-      {/* CONTEXTUAL NEARBY INTERACT BAR (Appears whenever standing next to NPC, Forge, Chest, Stairs, or Enemy!) */}
-      {isLocal && nearbyInteractables.length > 0 && (
+      {/* Auto-Explore Safety Enemy Alert Banner */}
+      {enemyAlert && isLocal && (
         <div
-          className={`absolute left-2.5 ${showDpad ? 'right-40 lg:right-3' : 'right-2.5'} bottom-14 lg:bottom-14 flex flex-wrap gap-1.5 items-center pointer-events-none`}
+          className="absolute inset-x-2.5 bottom-20 z-20 qud-panel p-3 border-rose-500 bg-[#230912]/96 shadow-2xl space-y-2"
           onPointerDown={(e) => e.stopPropagation()}
         >
-          {nearbyInteractables.map((item) => {
+          <div className="flex items-center gap-2 text-xs font-bold text-rose-200">
+            <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0" />
+            <span>{enemyAlert.reason}</span>
+          </div>
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                const target = enemyAlert.actor;
+                setEnemyAlert(null);
+                startLocalWalkTo(target.x, target.y, `迎戰：${target.name}`);
+              }}
+              className="py-2 bg-rose-600/80 border border-rose-300 text-white text-xs font-bold flex items-center justify-center gap-1 cursor-pointer"
+            >
+              <Swords className="w-4 h-4" /> 前往迎戰敵軍
+            </button>
+            <button
+              type="button"
+              onClick={() => setEnemyAlert(null)}
+              className="py-2 bg-[#07161c] border border-teal-500/50 text-teal-200 text-xs font-bold cursor-pointer"
+            >
+              暫時停步警戒
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Contextual Nearby Interact Pills (Right above the One-Tap Explore Dock!) */}
+      {isLocal && !enemyAlert && nearbyInteractables.length > 0 && (
+        <div
+          className="absolute inset-x-2.5 bottom-[74px] flex flex-wrap justify-center gap-1.5 pointer-events-none z-10"
+          onPointerDown={(e) => e.stopPropagation()}
+        >
+          {nearbyInteractables.slice(0, 3).map((item) => {
             const isEnemy = item.kind === 'enemy';
             const isStairs = item.kind === 'stairs_down' || item.kind === 'stairs_up';
             const isNpc = item.kind === 'npc';
-            const btnStyle = isEnemy
+            const cls = isEnemy
               ? 'bg-[#2a0b14]/95 border-[#ff4d6d] text-[#ffd6de]'
               : isStairs
-                ? 'bg-teal-400 text-[#051115] border-lime-300 font-black'
+                ? 'bg-teal-400 text-[#051115] border-lime-200 font-black'
                 : isNpc
                   ? 'bg-[#08222a]/95 border-teal-400 text-teal-100'
                   : 'bg-[#102818]/95 border-lime-400 text-lime-200';
@@ -1184,18 +1165,18 @@ export function HexMapCanvas({
                 key={item.id}
                 type="button"
                 onClick={() => triggerInteractable(item)}
-                className={`pointer-events-auto px-3 py-2 border-2 text-xs font-numeric font-bold shadow-xl flex items-center gap-1.5 cursor-pointer active:scale-95 transition-transform ${btnStyle}`}
+                className={`pointer-events-auto px-3.5 py-2 border-2 text-xs font-bold shadow-xl flex items-center gap-1.5 cursor-pointer active:scale-95 ${cls}`}
               >
                 {isEnemy ? (
-                  <Swords className="w-3.5 h-3.5 text-[#ff4d6d] shrink-0" />
+                  <Swords className="w-4 h-4 shrink-0" />
                 ) : isStairs ? (
-                  <ArrowDownUp className="w-3.5 h-3.5 shrink-0" />
+                  <ArrowDownUp className="w-4 h-4 shrink-0" />
                 ) : isNpc ? (
-                  <MessageSquare className="w-3.5 h-3.5 text-teal-300 shrink-0" />
+                  <MessageSquare className="w-4 h-4 shrink-0" />
                 ) : (
-                  <Package className="w-3.5 h-3.5 text-lime-400 shrink-0" />
+                  <Package className="w-4 h-4 shrink-0" />
                 )}
-                <span className="truncate max-w-[170px]">
+                <span className="truncate max-w-[220px]">
                   【{item.actionText}】{item.label}
                 </span>
               </button>
@@ -1204,197 +1185,166 @@ export function HexMapCanvas({
         </div>
       )}
 
-      {/* Upgraded Mobile Press-and-Hold 4-Way D-Pad + Smart Interact Center (Toggleable!) */}
-      {showDpad && (
-        <div
-          className="lg:hidden absolute bottom-2 right-2 bg-[#061317]/88 border border-teal-400/55 p-1.5 grid grid-cols-3 gap-1 shadow-xl backdrop-blur-[2px]"
-          onPointerDown={(e) => e.stopPropagation()}
-        >
-          <div />
-          <button
-            type="button"
-            aria-label="向上移動"
-            onPointerDown={(e) => {
-              e.preventDefault();
-              startDpadHold(0, -1);
-            }}
-            onPointerUp={stopDpadHold}
-            onPointerCancel={stopDpadHold}
-            onPointerLeave={stopDpadHold}
-            onClick={() => {
-              if (pointerSteppedRef.current) {
-                pointerSteppedRef.current = false;
-                return;
-              }
-              manualStep(0, -1);
-            }}
-            className="w-11 h-11 bg-[#040d11]/95 border border-teal-400/55 text-lime-300 flex items-center justify-center active:bg-teal-400/40"
-          >
-            <ArrowUp className="w-5 h-5" />
-          </button>
-          <div />
-          <button
-            type="button"
-            aria-label="向左移動"
-            onPointerDown={(e) => {
-              e.preventDefault();
-              startDpadHold(-1, 0);
-            }}
-            onPointerUp={stopDpadHold}
-            onPointerCancel={stopDpadHold}
-            onPointerLeave={stopDpadHold}
-            onClick={() => {
-              if (pointerSteppedRef.current) {
-                pointerSteppedRef.current = false;
-                return;
-              }
-              manualStep(-1, 0);
-            }}
-            className="w-11 h-11 bg-[#040d11]/95 border border-teal-400/55 text-lime-300 flex items-center justify-center active:bg-teal-400/40"
-          >
-            <ArrowLeft className="w-5 h-5" />
-          </button>
-          <button
-            type="button"
-            aria-label="互動階梯或切換視野"
-            onClick={() => {
-              cancelAutoWalk();
-              if (!isLocal) {
-                enterCurrentZone();
-              } else if (primaryNearby) {
-                triggerInteractable(primaryNearby);
-              } else {
-                onOpenAdventureTab?.();
-              }
-            }}
-            className={`w-11 h-11 border text-[11px] font-numeric font-black flex items-center justify-center active:bg-lime-400/40 ${
-              primaryNearby
-                ? primaryNearby.kind === 'enemy'
-                  ? 'bg-[#ff4d6d]/25 border-[#ff4d6d] text-[#ffd6de]'
-                  : 'bg-lime-400/25 border-lime-300 text-lime-200 animate-pulse'
-                : 'bg-teal-400/15 border-teal-400/60 text-teal-200'
-            }`}
-          >
-            {!isLocal ? '進入' : primaryNearby ? primaryNearby.actionText.slice(0, 2) : '互動'}
-          </button>
-          <button
-            type="button"
-            aria-label="向右移動"
-            onPointerDown={(e) => {
-              e.preventDefault();
-              startDpadHold(1, 0);
-            }}
-            onPointerUp={stopDpadHold}
-            onPointerCancel={stopDpadHold}
-            onPointerLeave={stopDpadHold}
-            onClick={() => {
-              if (pointerSteppedRef.current) {
-                pointerSteppedRef.current = false;
-                return;
-              }
-              manualStep(1, 0);
-            }}
-            className="w-11 h-11 bg-[#040d11]/95 border border-teal-400/55 text-lime-300 flex items-center justify-center active:bg-teal-400/40"
-          >
-            <ArrowRight className="w-5 h-5" />
-          </button>
-          <div />
-          <button
-            type="button"
-            aria-label="向下移動"
-            onPointerDown={(e) => {
-              e.preventDefault();
-              startDpadHold(0, 1);
-            }}
-            onPointerUp={stopDpadHold}
-            onPointerCancel={stopDpadHold}
-            onPointerLeave={stopDpadHold}
-            onClick={() => {
-              if (pointerSteppedRef.current) {
-                pointerSteppedRef.current = false;
-                return;
-              }
-              manualStep(0, 1);
-            }}
-            className="w-11 h-11 bg-[#040d11]/95 border border-teal-400/55 text-lime-300 flex items-center justify-center active:bg-teal-400/40"
-          >
-            <ArrowDown className="w-5 h-5" />
-          </button>
-          <div />
+      {/* Active Auto-Walk Status Chip */}
+      {isAutoWalking && autoWalkLabel && (
+        <div className="pointer-events-none absolute top-28 inset-x-0 flex justify-center z-10">
+          <div className="px-3 py-1 bg-[#051319]/92 border border-lime-400/70 text-lime-300 text-xs font-bold shadow">
+            ▸ {autoWalkLabel}……
+          </div>
         </div>
       )}
 
-      {/* Bottom-Left Controls & Compact Legend */}
+      {/* ★ BOTTOM ONE-HANDED THUMB ACTION BAR (ZERO D-PAD! Pure One-Tap Explore + Directory + Context Action!) */}
       <div
-        className="absolute bottom-2 left-2 flex flex-col gap-1.5"
+        className="absolute inset-x-2 bottom-2 z-20 grid grid-cols-12 gap-1.5"
         onPointerDown={(e) => e.stopPropagation()}
       >
-        <div className="hidden lg:flex qud-panel px-3 py-1.5 text-[11px] font-numeric text-teal-100/85 flex-wrap items-center gap-x-3 gap-y-1">
-          <span>點目標自動走到旁邊・WASD / ↑↓←→ 四向移動</span>
-          <span className="text-teal-600">|</span>
-          <span className="text-lime-300">靠近 NPC／設施／敵人按 [Enter] 或點擊互動列</span>
-          <span className="text-teal-600">|</span>
-          <span className="text-[#f4a261]">[M] 切換大世界 / 建築內部</span>
-        </div>
+        {/* Left: Quick Directory Navigation Sheet */}
+        <button
+          type="button"
+          onClick={() => setShowDirectory((v) => !v)}
+          className="col-span-4 py-3 qud-panel border-teal-400/70 text-teal-100 hover:border-lime-400 text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer shadow-lg active:scale-95"
+        >
+          <Navigation className="w-4 h-4 text-teal-300 shrink-0" />
+          <span>導覽前往</span>
+        </button>
 
-        <div className="flex items-center gap-1.5">
-          {(!isLocal || isLocalPanned) && (
-            <button
-              type="button"
-              onClick={() => {
-                if (isLocal) recenterLocalCamera();
-                else focusCameraOn(world.hero.hex);
-              }}
-              className="qud-panel px-2.5 py-2 lg:py-1.5 text-xs text-lime-300 hover:border-lime-400 flex items-center gap-1 cursor-pointer"
-              title="回到主角位置"
-            >
-              <LocateFixed className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">定位</span>
-            </button>
+        {/* Center: HERO GIANT ONE-TAP EXPLORE BUTTON */}
+        <button
+          type="button"
+          onClick={handleOneTapExplore}
+          className={`col-span-5 py-3 border-2 text-sm font-black flex items-center justify-center gap-1.5 cursor-pointer shadow-xl active:scale-95 transition ${
+            isAutoWalking
+              ? 'bg-rose-600/90 border-rose-300 text-white'
+              : 'bg-lime-400 border-lime-200 text-[#051115]'
+          }`}
+        >
+          {isAutoWalking ? (
+            <>
+              <Square className="w-4 h-4 fill-current shrink-0" />
+              <span>停止探索</span>
+            </>
+          ) : (
+            <>
+              <Sparkles className="w-4 h-4 shrink-0" />
+              <span>一鍵探索</span>
+            </>
           )}
-          {!isLocal && (
-            <button
-              type="button"
-              onClick={toggleContinentalZoom}
-              className="qud-panel px-2.5 py-2 lg:py-1.5 text-[11px] font-numeric font-bold text-teal-200 hover:border-lime-400 flex items-center gap-1 cursor-pointer"
-              title="一鍵切換大陸全覽視野"
-            >
-              <Globe className="w-3.5 h-3.5 text-lime-400" />
-              <span>{overworldCamRef.current.zoom <= 20 ? '拉近' : '大陸全覽'}</span>
-            </button>
+        </button>
+
+        {/* Right: Contextual Quick Action */}
+        <button
+          type="button"
+          onClick={() => {
+            cancelAutoWalk();
+            if (!isLocal) {
+              enterCurrentZone();
+            } else if (primaryNearby) {
+              triggerInteractable(primaryNearby);
+            } else if (isSettlement && onOpenAdventureTab) {
+              onOpenAdventureTab();
+            } else {
+              campAndRest();
+            }
+          }}
+          className="col-span-3 py-3 qud-panel border-[#f4a261]/80 text-[#f4a261] text-xs font-bold flex items-center justify-center gap-1 cursor-pointer shadow-lg active:scale-95"
+        >
+          {!isLocal ? (
+            <>
+              <DoorOpen className="w-4 h-4 shrink-0" />
+              <span>進入</span>
+            </>
+          ) : primaryNearby ? (
+            <span>{primaryNearby.actionText}</span>
+          ) : isSettlement ? (
+            <span>聚落</span>
+          ) : (
+            <>
+              <Tent className="w-4 h-4 shrink-0" />
+              <span>紮營</span>
+            </>
           )}
-          <button
-            type="button"
-            onClick={() => adjustZoom(4)}
-            className="qud-panel p-2 lg:p-1.5 text-teal-300 hover:border-lime-400 cursor-pointer"
-            title="放大"
-          >
-            <ZoomIn className="w-4 h-4" />
-          </button>
-          <button
-            type="button"
-            onClick={() => adjustZoom(-4)}
-            className="qud-panel p-2 lg:p-1.5 text-teal-300 hover:border-lime-400 cursor-pointer"
-            title="縮小"
-          >
-            <ZoomOut className="w-4 h-4" />
-          </button>
-          <button
-            type="button"
-            onClick={() => setShowDpad((v) => !v)}
-            className={`lg:hidden qud-panel px-2 py-2 text-[11px] font-numeric flex items-center gap-1 cursor-pointer ${
-              showDpad ? 'border-lime-400/70 text-lime-300' : 'text-teal-300'
-            }`}
-            title="顯示／隱藏方向鍵（可純點地圖自動尋路）"
-          >
-            <Gamepad2 className="w-3.5 h-3.5" />
-            <span>{showDpad ? '藏鍵' : '方向鍵'}</span>
-          </button>
-          <span className="hidden sm:inline qud-panel px-2 py-1 text-[11px] font-numeric text-teal-400">
-            {zoomUi}px
-          </span>
-        </div>
+        </button>
       </div>
+
+      {/* SLIDE-UP DIRECTORY BOTTOM SHEET (One-Tap Auto-Walk to ANY Building, NPC, Chest, Stairs, or Overworld Wonder!) */}
+      {showDirectory && (
+        <div
+          className="absolute inset-x-0 bottom-0 top-20 z-30 bg-[#040d12]/96 border-t-2 border-lime-400/70 flex flex-col shadow-2xl"
+          onPointerDown={(e) => e.stopPropagation()}
+        >
+          <div className="px-4 py-3 border-b border-teal-500/35 flex items-center justify-between">
+            <div>
+              <div className="font-chronicle font-bold text-base text-lime-300">
+                {isLocal ? `區域導覽：${zone?.title}` : '大世界據點與奇觀導覽'}
+              </div>
+              <div className="text-xs text-teal-300/85">
+                {isLocal ? '點選任一地點，角色會自動尋路穿街進門走到正旁邊' : '點選任一奇觀或王國，自動沿官道行軍前往'}
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowDirectory(false)}
+              className="p-2 qud-inset text-teal-300 cursor-pointer"
+              aria-label="關閉導覽"
+            >
+              <X className="w-5 h-5" />
+            </button>
+          </div>
+
+          <div className="flex-1 overflow-y-auto p-3 space-y-2 text-xs">
+            {isLocal ? (
+              <>
+                {localDir.length === 0 ? (
+                  <div className="text-center py-8 text-teal-400">
+                    目前視野內沒有其他重點目標，試著點擊「一鍵探索」揭開迷霧！
+                  </div>
+                ) : (
+                  localDir.map((item) => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => startLocalWalkTo(item.x, item.y, item.label)}
+                      className="w-full text-left p-3 qud-card hover:border-lime-400 flex items-center justify-between gap-2 cursor-pointer"
+                    >
+                      <div className="flex items-center gap-2 min-w-0">
+                        {item.category === 'enemy' ? (
+                          <Swords className="w-4 h-4 text-rose-400 shrink-0" />
+                        ) : item.category === 'npc' ? (
+                          <MessageSquare className="w-4 h-4 text-teal-300 shrink-0" />
+                        ) : item.category === 'stairs' ? (
+                          <ArrowDownUp className="w-4 h-4 text-lime-300 shrink-0" />
+                        ) : (
+                          <MapPin className="w-4 h-4 text-[#f4a261] shrink-0" />
+                        )}
+                        <span className="font-bold text-sm text-[#e2f0ec] truncate">{item.label}</span>
+                      </div>
+                      <span className="text-xs text-lime-300 shrink-0">距離 {item.distance} 格 →</span>
+                    </button>
+                  ))
+                )}
+              </>
+            ) : (
+              <>
+                {overworldDir.map((lm) => (
+                  <button
+                    key={`${lm.hex.q},${lm.hex.r}`}
+                    type="button"
+                    onClick={() => startOverworldMarchTo(lm.hex, lm.name)}
+                    className="w-full text-left p-3 qud-card hover:border-lime-400 flex items-center justify-between gap-2 cursor-pointer"
+                  >
+                    <div className="min-w-0">
+                      <div className="font-bold text-sm text-[#e2f0ec] truncate">{lm.name}</div>
+                      <div className="text-xs text-teal-300/85">{lm.subtitle}</div>
+                    </div>
+                    <span className="text-xs font-bold text-lime-300 shrink-0">行軍前往 →</span>
+                  </button>
+                ))}
+              </>
+            )}
+          </div>
+        </div>
+      )}
     </div>
   );
 }

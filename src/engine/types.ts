@@ -28,7 +28,13 @@ export type SiteType =
   | 'battlefield'
   | 'ancestor_tomb'
   | 'hero_monument'
-  | 'corrupted_citadel';
+  | 'corrupted_citadel'
+  | 'ruined_waystation'
+  | 'bandit_camp'
+  | 'oasis_spring'
+  | 'monolith_ring'
+  | 'caravan_wreck'
+  | 'beast_den';
 
 export type RaceId =
   | 'human'
@@ -497,7 +503,24 @@ export type ZonePropKind =
   | 'sarcophagus'
   | 'monument_pillar'
   | 'trap'
-  | 'war_cache';
+  | 'war_cache'
+  | 'spring_well'
+  | 'caravan_crate';
+
+export type ZoneRoofKind = 'roof_stone' | 'roof_wood' | 'roof_chrome' | 'roof_ruined';
+
+export interface ZoneBuilding {
+  id: string;
+  name: string;
+  tag: string;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  roof: ZoneRoofKind;
+  doorX: number;
+  doorY: number;
+}
 
 export interface ZoneProp {
   id: string;
@@ -551,6 +574,7 @@ export interface LocalZoneState {
   playerY: number;
   props: ZoneProp[];
   actors: ZoneActor[];
+  buildings: ZoneBuilding[];
   isIndoor: boolean;
   hasWarScars: boolean;
   underSiege: boolean;
@@ -821,6 +845,7 @@ export interface WorldState {
   usedZonePropIds: Record<string, boolean>;
   year: number;
   dayOfYear: number; // 1..360 (4 seasons x 90 days)
+  hourOfDay: number; // 0..23 (24-hour Shichen pacing; days advance only on 24h wrap!)
   totalDaysElapsed: number;
   era: WorldEra;
   eraTension: number;

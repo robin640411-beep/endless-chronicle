@@ -1,4 +1,10 @@
 import { describe, expect, it } from 'vitest';
+import {
+  SITE_SPRITES,
+  ZONE_PROP_SPRITES,
+  ZONE_ROOF_SPRITES_16X32,
+  ZONE_TILE_SPRITES_16X32,
+} from '../../art/pixelSprites';
 import { spawnBiomeEnemy } from '../bestiary';
 import { executeCombatTurn, startCombat } from '../combat';
 import { WEAPON_SKILLS } from '../items';
@@ -9,6 +15,9 @@ import {
   findLocalZonePath,
   generateLocalZone,
   getAdjacentInteractables,
+  getZoneDirectory,
+  isPlayerInsideBuilding,
+  planAutoExploreStep,
   stepLocalZoneTurn,
   tileIndex,
   ZONE_H,
@@ -29,12 +38,29 @@ describe('Caves of Qud 4-Way Walkable Zones, Wandering NPCs, War Ruins & Bump-to
     expect(world.localZone).not.toBeNull();
 
     const zone = world.localZone!;
+    expect(zone.width).toBe(56);
+    expect(zone.height).toBe(40);
     expect(zone.width).toBe(ZONE_W);
     expect(zone.height).toBe(ZONE_H);
     expect(zone.depth).toBe(0);
+    expect(zone.buildings.length).toBeGreaterThanOrEqual(6);
+    for (const b of zone.buildings) {
+      expect(['roof_stone', 'roof_wood', 'roof_chrome', 'roof_ruined']).toContain(b.roof);
+    }
     expect(zone.tiles.includes('wall_stone')).toBe(true);
     expect(zone.tiles.includes('door_closed')).toBe(true);
     expect(zone.tiles.includes('stairs_down')).toBe(true);
+
+    // Stepping inside a building lifts its pitched roof via isPlayerInsideBuilding
+    const firstBld = zone.buildings[0];
+    const savedX = zone.playerX;
+    const savedY = zone.playerY;
+    zone.playerX = firstBld.x + 1;
+    zone.playerY = firstBld.y + 1;
+    expect(isPlayerInsideBuilding(zone, firstBld)).toBe(true);
+    zone.playerX = savedX;
+    zone.playerY = savedY;
+    expect(getZoneDirectory(zone).length).toBeGreaterThanOrEqual(5);
 
     const propKinds = new Set(zone.props.map((p) => p.kind));
     expect(propKinds.has('forge')).toBe(true);
@@ -114,6 +140,8 @@ describe('Caves of Qud 4-Way Walkable Zones, Wandering NPCs, War Ruins & Bump-to
     });
 
     const dungeon = generateLocalZone(world, world.hero.hex, 1);
+    expect(dungeon.width).toBe(48);
+    expect(dungeon.height).toBe(36);
     expect(dungeon.depth).toBe(1);
     expect(dungeon.isIndoor).toBe(true);
     expect(dungeon.tiles.includes('stairs_up')).toBe(true);
@@ -122,7 +150,93 @@ describe('Caves of Qud 4-Way Walkable Zones, Wandering NPCs, War Ruins & Bump-to
 
     const exploredCount = dungeon.explored.filter(Boolean).length;
     expect(exploredCount).toBeGreaterThan(10);
-    expect(exploredCount).toBeLessThan(ZONE_W * ZONE_H);
+    expect(exploredCount).toBeLessThan(dungeon.width * dungeon.height);
+  });
+
+  it('auto-explores fog and props cleanly while braking safely when hostile enemies appear within 6 tiles', () => {
+    const world = createNewWorld({
+      seed: 'qud-autoexplore-seed',
+      heroName: '探路者',
+      race: 'human',
+      classId: 'ranger',
+      weaponFamily: 'bow',
+    });
+
+    const dungeon = generateLocalZone(world, world.hero.hex, 1);
+    // Clear nearby enemies to verify auto-explore finds unexplored fog or props
+    for (const a of dungeon.actors) {
+      if (a.kind === 'enemy') a.alive = false;
+    }
+    const safePlan = planAutoExploreStep(dungeon);
+    expect(['path', 'done']).toContain(safePlan.status);
+    if (safePlan.status === 'path') {
+      expect(safePlan.plan.steps.length).toBeGreaterThanOrEqual(1);
+    }
+
+    // Place a live enemy 3 tiles away on an explored tile -> auto-explore MUST trigger enemy_spotted safety brake!
+    const ex = Math.min(dungeon.width - 2, dungeon.playerX + 2);
+    const ey = dungeon.playerY;
+    dungeon.explored[tileIndex(ex, ey, dungeon.width)] = true;
+    dungeon.actors.push({
+      id: 'enemy_brake_test',
+      kind: 'enemy',
+      name: '裂隙潛獵者',
+      x: ex,
+      y: ey,
+      enemyCategory: 'dungeon',
+      enemyTier: 2,
+      homeX: ex,
+      homeY: ey,
+      wanderRadius: 2,
+      alive: true,
+    });
+    const brakePlan = planAutoExploreStep(dungeon);
+    expect(brakePlan.status).toBe('enemy_spotted');
+    if (brakePlan.status === 'enemy_spotted') {
+      expect(brakePlan.actor.id).toBe('enemy_brake_test');
+    }
+  });
+
+  it('generates rich 44x32 explorable zones for all 6 new Overworld wonders', () => {
+    const world = createNewWorld({
+      seed: 'qud-wonders-seed',
+      heroName: '奇觀行者',
+      race: 'elf',
+      classId: 'delver',
+      weaponFamily: 'dagger',
+    });
+
+    const wonders = [
+      'ruined_waystation',
+      'bandit_camp',
+      'oasis_spring',
+      'monolith_ring',
+      'caravan_wreck',
+      'beast_den',
+    ] as const;
+
+    for (let i = 0; i < wonders.length; i++) {
+      const hex = { q: 10 + i, r: 10 };
+      const type = wonders[i];
+      world.mutations[`${hex.q},${hex.r}`] = {
+        hexKey: `${hex.q},${hex.r}`,
+        chronicleIds: [],
+        siteOverride: {
+          id: `wonder_${type}`,
+          name: `測試奇觀_${i}`,
+          type,
+          hex,
+          regionKey: '0,0',
+          frontierTier: 2,
+          loreSummary: '測試奇觀說明',
+        },
+      };
+      const wz = generateLocalZone(world, hex, 0);
+      expect(wz.width).toBe(44);
+      expect(wz.height).toBe(32);
+      expect(wz.siteType).toBe(type);
+      expect(wz.props.length + wz.actors.length).toBeGreaterThanOrEqual(2);
+    }
   });
 
   it('transitions into separate Tactical Combat Screen on enemy bump and leaves bones on victory', () => {
@@ -338,5 +452,45 @@ describe('Caves of Qud 4-Way Walkable Zones, Wandering NPCs, War Ruins & Bump-to
     expect(layoutFingerprints.size).toBe(10);
     expect(forgePositions.size).toBeGreaterThanOrEqual(6);
     expect(stylesSeen.size).toBeGreaterThanOrEqual(2);
+  });
+
+  it('validates every 16x32 tall tile sprite, roof cap sprite, and 16x16 site/prop sprite matrix & palette', () => {
+    for (const [key, sp] of Object.entries(ZONE_TILE_SPRITES_16X32)) {
+      expect(sp.grid.length, `ZONE_TILE_SPRITES_16X32[${key}] height must be 32`).toBe(32);
+      sp.grid.forEach((row, r) => {
+        expect(row.length, `ZONE_TILE_SPRITES_16X32[${key}] row ${r} width must be 16`).toBe(16);
+        for (const ch of row) {
+          if (ch !== '.') {
+            expect(['1', '2', '3', '4'], `Invalid pixel key "${ch}" in ${key} row ${r}`).toContain(ch);
+          }
+        }
+      });
+    }
+
+    for (const [key, sp] of Object.entries(ZONE_ROOF_SPRITES_16X32)) {
+      expect(sp.grid.length, `ZONE_ROOF_SPRITES_16X32[${key}] height must be 32`).toBe(32);
+      sp.grid.forEach((row, r) => {
+        expect(row.length, `ZONE_ROOF_SPRITES_16X32[${key}] row ${r} width must be 16`).toBe(16);
+        for (const ch of row) {
+          if (ch !== '.') {
+            expect(['1', '2', '3', '4'], `Invalid pixel key "${ch}" in ${key} row ${r}`).toContain(ch);
+          }
+        }
+      });
+    }
+
+    for (const [key, sp] of Object.entries(SITE_SPRITES)) {
+      expect(sp.grid.length, `SITE_SPRITES[${key}] height must be 16`).toBe(16);
+      sp.grid.forEach((row, r) => {
+        expect(row.length, `SITE_SPRITES[${key}] row ${r} width must be 16`).toBe(16);
+      });
+    }
+
+    for (const [key, sp] of Object.entries(ZONE_PROP_SPRITES)) {
+      expect(sp.grid.length, `ZONE_PROP_SPRITES[${key}] height must be 16`).toBe(16);
+      sp.grid.forEach((row, r) => {
+        expect(row.length, `ZONE_PROP_SPRITES[${key}] row ${r} width must be 16`).toBe(16);
+      });
+    }
   });
 });

@@ -3,14 +3,13 @@ import {
   BookMarked,
   BookOpen,
   Compass,
-  Flame,
   Settings,
   Shield,
   Swords,
   Volume2,
   VolumeX,
 } from 'lucide-react';
-import { getSeasonName } from './engine/simulation';
+import { getSeasonName, getShichenLabel } from './engine/simulation';
 import { useGameStore } from './store/gameStore';
 import { AdventurePanel } from './components/AdventurePanel';
 import { BattleScreen } from './components/BattleScreen';
@@ -66,8 +65,8 @@ export function App() {
 
   if (!hydrated) {
     return (
-      <div className="h-[100dvh] w-screen bg-[#061317] flex items-center justify-center text-lime-300 font-numeric">
-        // 正在喚醒世界編年史……
+      <div className="h-[100dvh] w-screen bg-[#040c10] flex items-center justify-center text-lime-300 font-chronicle text-base">
+        正在喚醒世界編年史……
       </div>
     );
   }
@@ -76,186 +75,148 @@ export function App() {
     return <GenesisScreen />;
   }
 
-  const activeWars = world.wars.filter((w) => w.status === 'active').length;
-  const activeThreats = world.threats.filter((t) => t.status === 'active').length;
-  const urgentLabel = world.activeCombat
-    ? '戰鬥中'
-    : world.activeDelve
-      ? '深潛中'
-      : world.activeEncounter
-        ? '遭遇'
+  const urgentLabel = world.activeDelve
+    ? '深潛中'
+    : world.activeEncounter
+      ? '遭遇事件'
+      : world.activeNpcId
+        ? '住民交談'
         : null;
+  const shichen = getShichenLabel(world.hourOfDay ?? 8);
 
   return (
-    <div className="h-[100dvh] w-screen overflow-hidden bg-[#061317] flex flex-col pt-safe relative">
-      {/* Subtle CRT phosphor scanlines over chrome shell (pointer-events-none) */}
-      <div className="pointer-events-none fixed inset-0 z-30 qud-scanlines opacity-20" />
+    <div className="h-[100dvh] w-screen overflow-hidden bg-[#03090c] flex justify-center">
+      {/* Pure Mobile-First Vertical Portrait Frame (100% full screen on phones; centered sleek frame on wide screens) */}
+      <div className="h-full w-full max-w-[540px] bg-[#061317] flex flex-col pt-safe relative border-x border-teal-900/50 shadow-2xl overflow-hidden">
+        <div className="pointer-events-none fixed inset-0 z-30 qud-scanlines opacity-15" />
 
-      {/* Top Oxidized-Copper Qud Terminal Header Bar */}
-      <header className="h-12 shrink-0 qud-panel border-x-0 border-t-0 px-2.5 sm:px-3.5 flex items-center justify-between gap-2 z-20">
-        <div className="flex items-center gap-2 sm:gap-3 min-w-0">
-          <div className="font-chronicle font-black text-sm sm:text-base text-lime-300 truncate">
-            《{world.mythos.worldName}》
+        {/* Compact Pure-Chinese Mobile Top Bar */}
+        <header className="h-12 shrink-0 qud-panel border-x-0 border-t-0 px-3 flex items-center justify-between gap-2 z-20">
+          <div className="min-w-0">
+            <div className="font-chronicle font-black text-base text-lime-300 truncate leading-tight">
+              《{world.mythos.worldName}》
+            </div>
+            <div className="text-[11px] text-teal-200/90 truncate">
+              第 {world.year} 年・{getSeasonName(world.dayOfYear)} 第 {world.dayOfYear} 日・{shichen}
+            </div>
           </div>
-          <div className="flex items-center gap-1.5 text-[11px] sm:text-xs font-numeric shrink-0">
-            <span className="hidden md:inline px-2 py-0.5 bg-[#040d11] border border-teal-400/50 text-teal-200">
-              ERA-{world.era.number}・{world.era.name}
-            </span>
-            <span className="text-[#f4a261]">
-              Y{world.year}
-              <span className="hidden sm:inline text-teal-300">
-                ・{getSeasonName(world.dayOfYear)} D{world.dayOfYear}
-              </span>
-            </span>
-          </div>
-        </div>
 
-        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={endGameIntoLegends}
+              className="px-2.5 py-1.5 bg-fuchsia-950/55 border border-fuchsia-400/60 text-fuchsia-200 text-xs font-bold hover:bg-fuchsia-900/50 inline-flex items-center gap-1 cursor-pointer"
+              title="隨時封筆進入傳說模式並匯出史書"
+            >
+              <BookOpen className="w-3.5 h-3.5" />
+              <span>封筆</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => updateSettings({ soundEnabled: !settings.soundEnabled })}
+              className="p-2 bg-[#040d11] border border-teal-500/40 text-teal-300 cursor-pointer"
+              aria-label="切換音效"
+            >
+              {settings.soundEnabled ? <Volume2 className="w-4 h-4" /> : <VolumeX className="w-4 h-4" />}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setShowSettings(true)}
+              className="p-2 bg-[#040d11] border border-teal-500/40 text-teal-300 cursor-pointer"
+              aria-label="開啟設定"
+            >
+              <Settings className="w-4 h-4" />
+            </button>
+          </div>
+        </header>
+
+        {/* Full-Height Single-Column Mobile Viewport */}
+        <main className="flex-1 flex min-h-0 overflow-hidden relative">
+          <div className={`${mobileTab === 'map' ? 'flex' : 'hidden'} w-full h-full min-h-0`}>
+            <HexMapCanvas onOpenAdventureTab={() => setMobileTab('adventure')} />
+          </div>
+
+          <div className={`${mobileTab === 'adventure' ? 'flex' : 'hidden'} w-full h-full min-h-0`}>
+            <AdventurePanel />
+          </div>
+
+          <div className={`${mobileTab === 'hero' ? 'flex' : 'hidden'} w-full h-full min-h-0`}>
+            <HeroSidebar />
+          </div>
+        </main>
+
+        {/* Clean High-Contrast 4-Tab Mobile Bottom Navigation */}
+        <nav
+          aria-label="行動版底部導覽"
+          className="shrink-0 qud-panel border-x-0 border-b-0 grid grid-cols-4 pb-safe z-20"
+        >
+          <button
+            type="button"
+            onClick={() => setMobileTab('map')}
+            className={`py-2.5 flex flex-col items-center justify-center gap-0.5 text-xs cursor-pointer transition ${
+              mobileTab === 'map'
+                ? 'text-lime-300 font-bold bg-teal-400/15 border-t-2 border-lime-400'
+                : 'text-teal-300/80'
+            }`}
+          >
+            <Compass className="w-4 h-4" />
+            <span>探索地圖</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setMobileTab('adventure')}
+            className={`relative py-2.5 flex flex-col items-center justify-center gap-0.5 text-xs cursor-pointer transition ${
+              mobileTab === 'adventure'
+                ? 'text-lime-300 font-bold bg-teal-400/15 border-t-2 border-lime-400'
+                : 'text-teal-300/80'
+            }`}
+          >
+            <Swords className="w-4 h-4" />
+            <span>{urgentLabel ?? '聚落事件'}</span>
+            {urgentLabel && mobileTab !== 'adventure' && (
+              <span className="absolute top-1.5 right-5 w-2 h-2 bg-rose-500 animate-ping" />
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setMobileTab('hero')}
+            className={`py-2.5 flex flex-col items-center justify-center gap-0.5 text-xs cursor-pointer transition ${
+              mobileTab === 'hero'
+                ? 'text-lime-300 font-bold bg-teal-400/15 border-t-2 border-lime-400'
+                : 'text-teal-300/80'
+            }`}
+          >
+            <Shield className="w-4 h-4" />
+            <span>英雄行囊</span>
+          </button>
+
           <button
             type="button"
             onClick={() => setShowLegendsOverlay(true)}
-            className="hidden xl:inline-flex items-center gap-1.5 px-2.5 py-1 bg-[#040d11] border border-teal-500/40 text-xs font-numeric text-teal-200 hover:border-lime-400 cursor-pointer"
+            className="py-2.5 flex flex-col items-center justify-center gap-0.5 text-xs text-teal-300/80 active:text-lime-300 cursor-pointer"
           >
-            <Swords className="w-3.5 h-3.5 text-rose-400" /> 戰役 {activeWars}
-            <span className="text-teal-700">|</span>
-            <Flame className="w-3.5 h-3.5 text-[#f4a261]" /> 危機 {activeThreats}
+            <BookMarked className="w-4 h-4" />
+            <span>世界史書</span>
           </button>
+        </nav>
 
-          <button
-            type="button"
-            onClick={() => setShowLegendsOverlay(true)}
-            className="hidden lg:inline-flex px-3 py-1.5 bg-teal-400/15 border border-teal-400/60 text-lime-300 text-xs font-numeric font-bold hover:bg-teal-400/25 items-center gap-1.5 cursor-pointer"
-          >
-            <BookMarked className="w-3.5 h-3.5" /> 編年史＆圖鑑
-          </button>
+        {/* Floating Status Toast */}
+        {lastToast && (
+          <div className="fixed bottom-32 left-1/2 -translate-x-1/2 z-50 max-w-[92vw] px-4 py-2 qud-panel border-lime-400 text-xs font-bold text-lime-200 shadow-xl pointer-events-none text-center">
+            {lastToast}
+          </div>
+        )}
 
-          <button
-            type="button"
-            onClick={endGameIntoLegends}
-            className="px-2 sm:px-3 py-1.5 bg-fuchsia-950/50 border border-fuchsia-400/60 text-fuchsia-200 text-[11px] sm:text-xs font-numeric font-bold hover:bg-fuchsia-900/50 inline-flex items-center gap-1 cursor-pointer"
-            title="隨時可以結束本局，進入唯讀傳說模式並匯出世界史典藏書"
-          >
-            <BookOpen className="w-3.5 h-3.5" />
-            <span className="hidden sm:inline">封筆／傳說模式</span>
-            <span className="sm:hidden">封筆</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => updateSettings({ soundEnabled: !settings.soundEnabled })}
-            className="p-1.5 bg-[#040d11] border border-teal-500/40 text-teal-300 hover:border-lime-400 cursor-pointer"
-            title="切換音效"
-          >
-            {settings.soundEnabled ? <Volume2 className="w-4 h-4" /> : <VolumeX className="w-4 h-4" />}
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setShowSettings(true)}
-            className="p-1.5 bg-[#040d11] border border-teal-500/40 text-teal-300 hover:border-lime-400 cursor-pointer"
-            title="設定・Gemini AI 敘事・存檔匯出"
-          >
-            <Settings className="w-4 h-4" />
-          </button>
-        </div>
-      </header>
-
-      {/* Main Responsive Viewport */}
-      <main className="flex-1 flex min-h-0 overflow-hidden relative">
-        <div
-          className={`${
-            mobileTab === 'hero' ? 'flex' : 'hidden'
-          } lg:flex w-full lg:w-auto h-full min-h-0`}
-        >
-          <HeroSidebar />
-        </div>
-
-        <div
-          className={`${
-            mobileTab === 'map' ? 'flex' : 'hidden'
-          } lg:flex flex-1 h-full min-h-0 min-w-0`}
-        >
-          <HexMapCanvas onOpenAdventureTab={() => setMobileTab('adventure')} />
-        </div>
-
-        <div
-          className={`${
-            mobileTab === 'adventure' ? 'flex' : 'hidden'
-          } lg:flex w-full lg:w-auto h-full min-h-0`}
-        >
-          <AdventurePanel />
-        </div>
-      </main>
-
-      {/* Mobile Bottom Navigation Bar (< lg) */}
-      <nav
-        aria-label="行動版底部導覽"
-        className="lg:hidden shrink-0 qud-panel border-x-0 border-b-0 grid grid-cols-4 pb-safe z-20"
-      >
-        <button
-          type="button"
-          onClick={() => setMobileTab('map')}
-          className={`py-2.5 flex flex-col items-center justify-center gap-0.5 text-[11px] font-numeric cursor-pointer transition ${
-            mobileTab === 'map'
-              ? 'text-lime-300 font-bold bg-teal-400/15 border-t-2 border-lime-400'
-              : 'text-teal-400/75'
-          }`}
-        >
-          <Compass className="w-4 h-4" />
-          <span>古地圖</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setMobileTab('adventure')}
-          className={`relative py-2.5 flex flex-col items-center justify-center gap-0.5 text-[11px] font-numeric cursor-pointer transition ${
-            mobileTab === 'adventure'
-              ? 'text-lime-300 font-bold bg-teal-400/15 border-t-2 border-lime-400'
-              : 'text-teal-400/75'
-          }`}
-        >
-          <Swords className="w-4 h-4" />
-          <span>{urgentLabel ?? '冒險中樞'}</span>
-          {urgentLabel && mobileTab !== 'adventure' && (
-            <span className="absolute top-1.5 right-4 w-2 h-2 bg-rose-500 animate-ping" />
-          )}
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setMobileTab('hero')}
-          className={`py-2.5 flex flex-col items-center justify-center gap-0.5 text-[11px] font-numeric cursor-pointer transition ${
-            mobileTab === 'hero'
-              ? 'text-lime-300 font-bold bg-teal-400/15 border-t-2 border-lime-400'
-              : 'text-teal-400/75'
-          }`}
-        >
-          <Shield className="w-4 h-4" />
-          <span>英雄行囊</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setShowLegendsOverlay(true)}
-          className="py-2.5 flex flex-col items-center justify-center gap-0.5 text-[11px] font-numeric text-teal-400/75 active:text-lime-300 cursor-pointer"
-        >
-          <BookMarked className="w-4 h-4" />
-          <span>編年史</span>
-        </button>
-      </nav>
-
-      {/* Toast Notification */}
-      {lastToast && (
-        <div className="fixed bottom-16 lg:bottom-5 left-1/2 -translate-x-1/2 z-50 max-w-[90vw] px-4 py-2 qud-panel border-lime-400 text-xs font-numeric font-bold text-lime-200 shadow-xl pointer-events-none text-center">
-          {lastToast}
-        </div>
-      )}
-
-      {world.activeCombat && world.worldMode === 'adventuring' && <BattleScreen />}
-      {showLegendsOverlay && world.worldMode !== 'legends' && <LegendsModal fullScreen={false} />}
-      {world.worldMode === 'legends' && <LegendsModal fullScreen={true} />}
-      {world.worldMode === 'succession' && <SuccessionModal />}
-      <SettingsModal />
+        {world.activeCombat && world.worldMode === 'adventuring' && <BattleScreen />}
+        {showLegendsOverlay && world.worldMode !== 'legends' && <LegendsModal fullScreen={false} />}
+        {world.worldMode === 'legends' && <LegendsModal fullScreen={true} />}
+        {world.worldMode === 'succession' && <SuccessionModal />}
+        <SettingsModal />
+      </div>
     </div>
   );
 }

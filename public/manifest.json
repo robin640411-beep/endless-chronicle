@@ -1,12 +1,12 @@
 {
   "name": "無盡編年史 Endless Chronicle",
   "short_name": "無盡編年史",
-  "description": "卡德鹽海青銅×生化霓虹像素美學、創世神話與活體勢力戰爭的無限冒險 RPG",
+  "description": "星海與古城的像素大地圖、創世神話與活體勢力戰爭的無限冒險 RPG",
   "start_url": "./",
   "display": "standalone",
   "orientation": "any",
-  "background_color": "#061317",
-  "theme_color": "#061317",
+  "background_color": "#080f19",
+  "theme_color": "#080f19",
   "icons": [
     {
       "src": "./icon.svg",

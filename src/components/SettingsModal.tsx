@@ -36,12 +36,13 @@ export function SettingsModal() {
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-xs flex items-center justify-center p-4">
-      <div className="qud-panel border-teal-400/55 max-w-lg w-full p-5 space-y-5">
+    <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-xs flex items-center justify-center p-3">
+      <div className="qud-panel border-teal-400/55 max-w-[520px] max-h-[92dvh] overflow-y-auto w-full p-5 space-y-5">
         <div className="flex items-center justify-between border-b border-teal-500/35 pb-3">
-          <h2 className="font-chronicle font-bold text-xl text-[#e2f0ec]">設定・AI 敘事與存檔終端</h2>
+          <h2 className="font-chronicle font-bold text-xl text-[#e2f0ec]">設定與存檔</h2>
           <button
             type="button"
+            aria-label="關閉設定"
             onClick={() => setShowSettings(false)}
             className="p-1.5 bg-[#040d11] border border-teal-500/45 text-teal-200 cursor-pointer"
           >
@@ -50,8 +51,8 @@ export function SettingsModal() {
         </div>
 
         <div className="space-y-2.5 text-xs">
-          <div className="font-numeric font-bold text-teal-300 flex items-center gap-1.5">
-            <Sparkles className="w-4 h-4 text-fuchsia-400" /> // 混合敘事引擎模式
+          <div className="font-bold text-teal-300 flex items-center gap-1.5">
+            <Sparkles className="w-4 h-4 text-fuchsia-400" /> 敘事模式
           </div>
           <div className="grid grid-cols-2 gap-2">
             <button
@@ -63,8 +64,8 @@ export function SettingsModal() {
                   : 'qud-inset text-teal-400'
               }`}
             >
-              <div className="font-bold">100% 離線程序化</div>
-              <div className="text-[10px] mt-0.5">零費用・即時反應・永不中斷</div>
+              <div className="font-bold">完全離線程序化</div>
+              <div className="text-[11px] mt-0.5">零費用・即時反應・永不中斷</div>
             </button>
             <button
               type="button"
@@ -75,19 +76,18 @@ export function SettingsModal() {
                   : 'qud-inset text-teal-400'
               }`}
             >
-              <div className="font-bold">Gemini AI 動態潤飾</div>
-              <div className="text-[10px] mt-0.5">使用 gemini-helium・自動降級離線</div>
+              <div className="font-bold">雲端智語潤飾</div>
+              <div className="text-[11px] mt-0.5">動態文學潤飾・無連線自動離線</div>
             </button>
           </div>
 
           {settings.mode === 'ai' && (
             <div className="qud-inset border-fuchsia-400/45 p-3 space-y-2">
-              <div className="text-[11px] font-numeric text-teal-200">
+              <div className="text-xs text-teal-200">
                 本機代理：
                 {proxyStatus?.available ? (
                   <span className="text-lime-300 font-bold">
-                    已就緒（{proxyStatus.model}
-                    {proxyStatus.hasServerKey ? '・已讀 .env.local' : '・無伺服器金鑰'}）
+                    已就緒（{proxyStatus.hasServerKey ? '已讀取伺服器金鑰' : '未設定伺服器金鑰'}）
                   </span>
                 ) : (
                   <span className="text-[#f4a261]">靜態部署環境（將自動使用離線引擎）</span>
@@ -97,8 +97,8 @@ export function SettingsModal() {
                 type="password"
                 value={settings.apiKey}
                 onChange={(e) => updateSettings({ apiKey: e.target.value })}
-                placeholder="可選：貼上 Gemini API Key（僅存於本機瀏覽器）"
-                className="w-full bg-[#091b21] border border-fuchsia-400/45 px-2.5 py-1.5 text-xs text-fuchsia-100"
+                placeholder="選填：貼上個人敘事金鑰（僅存於本機瀏覽器）"
+                className="w-full bg-[#091b21] border border-fuchsia-400/45 px-2.5 py-2 text-xs text-fuchsia-100"
               />
             </div>
           )}
@@ -109,33 +109,33 @@ export function SettingsModal() {
           <button
             type="button"
             onClick={() => updateSettings({ soundEnabled: !settings.soundEnabled })}
-            className="px-3 py-1 bg-[#091b21] border border-teal-400/50 text-lime-300 font-numeric inline-flex items-center gap-1.5 cursor-pointer"
+            className="px-3 py-1.5 bg-[#091b21] border border-teal-400/50 text-lime-300 inline-flex items-center gap-1.5 cursor-pointer"
           >
             {settings.soundEnabled ? <Volume2 className="w-3.5 h-3.5" /> : <VolumeX className="w-3.5 h-3.5" />}
-            {settings.soundEnabled ? 'ON' : 'MUTED'}
+            {settings.soundEnabled ? '開啟' : '靜音'}
           </button>
         </div>
 
         <div className="space-y-2 text-xs">
-          <div className="font-numeric font-bold text-teal-300">// 存檔與封筆完卷</div>
+          <div className="font-bold text-teal-300">存檔管理與封筆完卷</div>
           <div className="grid grid-cols-2 gap-2">
             <button
               type="button"
               onClick={exportWorldJson}
-              className="py-2 px-3 qud-card text-teal-200 font-numeric inline-flex items-center justify-center gap-1.5 cursor-pointer"
+              className="py-2.5 px-3 qud-card text-teal-200 inline-flex items-center justify-center gap-1.5 cursor-pointer"
             >
-              <Download className="w-3.5 h-3.5" /> 匯出存檔 JSON
+              <Download className="w-3.5 h-3.5" /> 匯出世界存檔
             </button>
-            <label className="py-2 px-3 qud-card text-teal-200 font-numeric inline-flex items-center justify-center gap-1.5 cursor-pointer">
-              <Upload className="w-3.5 h-3.5" /> 匯入存檔 JSON
+            <label className="py-2.5 px-3 qud-card text-teal-200 inline-flex items-center justify-center gap-1.5 cursor-pointer">
+              <Upload className="w-3.5 h-3.5" /> 匯入世界存檔
               <input type="file" accept=".json" onChange={handleImport} className="hidden" />
             </label>
             <button
               type="button"
               onClick={exportChronicleMd}
-              className="col-span-2 py-2 px-3 bg-teal-400/15 border border-lime-400/60 text-lime-200 font-numeric font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+              className="col-span-2 py-2.5 px-3 bg-teal-400/15 border border-lime-400/60 text-lime-200 font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer"
             >
-              <Download className="w-3.5 h-3.5" /> 匯出《世界編年史》Markdown 典藏書
+              <Download className="w-3.5 h-3.5" /> 匯出《世界編年史》典藏文本
             </button>
           </div>
 
@@ -146,14 +146,14 @@ export function SettingsModal() {
                 setShowSettings(false);
                 endGameIntoLegends();
               }}
-              className="py-2.5 px-3 bg-fuchsia-950/45 border border-fuchsia-400/60 text-fuchsia-200 font-numeric font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+              className="py-2.5 px-3 bg-fuchsia-950/45 border border-fuchsia-400/60 text-fuchsia-200 font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer"
             >
               <BookOpen className="w-3.5 h-3.5" /> 封筆進傳說模式
             </button>
             <button
               type="button"
               onClick={resetToGenesis}
-              className="py-2.5 px-3 bg-rose-950/45 border border-rose-500/60 text-rose-200 font-numeric font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+              className="py-2.5 px-3 bg-rose-950/45 border border-rose-500/60 text-rose-200 font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer"
             >
               <RotateCcw className="w-3.5 h-3.5" /> 創世新世界
             </button>

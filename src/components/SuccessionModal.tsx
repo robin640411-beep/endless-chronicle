@@ -19,37 +19,37 @@ export function SuccessionModal() {
   const activeCandidateId = selectedId || succ.candidates[0]?.id || '';
 
   return (
-    <div className="fixed inset-0 z-50 bg-[#061317]/95 backdrop-blur-sm overflow-y-auto p-3 sm:p-6 md:p-8 pt-safe pb-safe flex items-start sm:items-center justify-center">
-      <div className="qud-panel border-teal-400/55 max-w-5xl w-full p-4 sm:p-6 md:p-8 space-y-5 sm:space-y-6 my-auto">
-        <div className="flex flex-wrap items-start justify-between gap-4 border-b border-teal-500/35 pb-5">
-          <div className="flex items-start gap-4">
-            <RaceCrest race={succ.fallenHero.race} size={64} />
+    <div className="fixed inset-0 z-50 bg-[#061317]/95 backdrop-blur-sm overflow-y-auto p-3 pt-safe pb-safe flex items-start justify-center">
+      <div className="qud-panel border-teal-400/55 max-w-[540px] w-full p-4 space-y-5 my-auto">
+        <div className="flex flex-wrap items-start justify-between gap-4 border-b border-teal-500/35 pb-4">
+          <div className="flex items-start gap-3.5">
+            <RaceCrest race={succ.fallenHero.race} size={58} />
             <div>
-              <div className="inline-flex items-center gap-1.5 font-numeric text-xs font-bold uppercase tracking-widest text-rose-400">
+              <div className="inline-flex items-center gap-1.5 text-xs font-bold tracking-widest text-rose-400">
                 {succ.fallenHero.status === 'retired' ? (
                   <>
-                    <Crown className="w-4 h-4 text-lime-400" /> // 功成鑄碑・世代交替
+                    <Crown className="w-4 h-4 text-lime-400" /> 功成鑄碑・世代交替
                   </>
                 ) : (
                   <>
-                    <Skull className="w-4 h-4" /> // 必然之死・史詩落幕
+                    <Skull className="w-4 h-4" /> 必然之死・史詩落幕
                   </>
                 )}
               </div>
-              <h1 className="font-chronicle text-2xl md:text-3xl font-black text-[#e2f0ec] mt-1">
+              <h1 className="font-chronicle text-xl font-black text-[#e2f0ec] mt-1">
                 第 {succ.fallenHero.generation} 世代「{succ.fallenHero.name}」的終章
               </h1>
-              <p className="text-sm text-teal-100/85 mt-1.5 max-w-2xl leading-relaxed">{succ.elegy}</p>
+              <p className="text-sm text-teal-100/85 mt-1.5 leading-relaxed">{succ.elegy}</p>
             </div>
           </div>
         </div>
 
-        <div className="qud-inset p-4 space-y-2">
-          <div className="flex items-center gap-2 text-[#f4a261] font-numeric font-bold text-sm">
+        <div className="qud-inset p-3.5 space-y-2">
+          <div className="flex items-center gap-2 text-[#f4a261] font-bold text-sm">
             <Clock className="w-4 h-4" />
             歲月長河推進 {succ.yearsSkipped} 年（紀元 {succ.fromYear} 年 → 紀元 {succ.toYear} 年）
           </div>
-          <div className="grid md:grid-cols-2 gap-2 text-xs text-teal-100/85">
+          <div className="grid grid-cols-1 gap-2 text-xs text-teal-100/85">
             {succ.worldChanges.map((ch, idx) => (
               <div key={idx} className="border-l-2 border-teal-400 pl-2.5 py-1 bg-[#091b21]/70">
                 {ch}
@@ -59,8 +59,8 @@ export function SuccessionModal() {
         </div>
 
         <div className="space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="font-numeric font-bold text-sm sm:text-base text-lime-300 flex items-center gap-1.5">
+          <div className="flex flex-col gap-2">
+            <div className="font-bold text-sm text-lime-300 flex items-center gap-1.5">
               <Sparkles className="w-4 h-4" />
               挑選第 {succ.fallenHero.generation + 1} 世代繼承者（重返同一座活體世界）
             </div>
@@ -68,11 +68,11 @@ export function SuccessionModal() {
               value={customName}
               onChange={(e) => setCustomName(e.target.value)}
               placeholder="自訂新世代姓名（留空用預設）"
-              className="bg-[#040d11] border border-teal-500/45 px-3 py-1.5 text-xs text-[#e2f0ec] w-64"
+              className="bg-[#040d11] border border-teal-500/45 px-3 py-2 text-xs text-[#e2f0ec] w-full"
             />
           </div>
 
-          <div className="grid md:grid-cols-3 gap-3">
+          <div className="grid grid-cols-1 gap-3">
             {succ.candidates.map((cand) => {
               const selected = activeCandidateId === cand.id;
               return (
@@ -115,22 +115,22 @@ export function SuccessionModal() {
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-teal-500/30">
+        <div className="flex flex-col gap-2.5 pt-2 border-t border-teal-500/30">
           <button
             type="button"
-            onClick={endGameIntoLegends}
-            className="px-5 py-3 bg-[#040d11] border border-fuchsia-400/60 text-fuchsia-300 hover:bg-fuchsia-950/45 text-sm font-numeric font-bold inline-flex items-center gap-2 cursor-pointer"
+            onClick={() => chooseHeir(activeCandidateId, customName)}
+            className="w-full px-5 py-3.5 bg-teal-400 text-[#051115] border-2 border-lime-300 font-black text-base hover:bg-lime-300 cursor-pointer"
           >
-            <BookOpen className="w-4 h-4" />
-            就此封筆結束本局・進入「傳說模式」細讀完整世界史
+            派遣第 {succ.fallenHero.generation + 1} 世代踏入紀元 {succ.toYear} 年 →
           </button>
 
           <button
             type="button"
-            onClick={() => chooseHeir(activeCandidateId, customName)}
-            className="px-7 py-3 bg-teal-400 text-[#051115] border-2 border-lime-300 font-numeric font-black text-base hover:bg-lime-300 cursor-pointer"
+            onClick={endGameIntoLegends}
+            className="w-full px-4 py-3 bg-[#040d11] border border-fuchsia-400/60 text-fuchsia-300 hover:bg-fuchsia-950/45 text-sm font-bold inline-flex items-center justify-center gap-2 cursor-pointer"
           >
-            派遣第 {succ.fallenHero.generation + 1} 世代踏入紀元 {succ.toYear} 年 →
+            <BookOpen className="w-4 h-4" />
+            就此封筆完卷・進入「傳說模式」細讀完整世界史
           </button>
         </div>
       </div>

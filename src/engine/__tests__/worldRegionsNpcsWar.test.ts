@@ -1,11 +1,61 @@
 import { describe, expect, it } from 'vitest';
+import { coordKey, hexDistance, parseHexKey } from '../hexMath';
 import { ageAndEvolveNpcs, getSiteNpcs, performNpcAction } from '../npcs';
 import { getRegionChunk } from '../regions';
 import { createRng } from '../rng';
-import { advanceWorldTime, resolveThreatWithPowerVacuum, runMacroWorldTick } from '../simulation';
-import { createNewWorld, getHexTile } from '../worldGen';
+import { advanceWorldHours, advanceWorldTime, getShichenLabel, resolveThreatWithPowerVacuum, runMacroWorldTick } from '../simulation';
+import { createNewWorld, findNextOverworldTarget, getHexTile, listNearbyOverworldLandmarks } from '../worldGen';
 
 describe('Infinite 16x16 Regions, Epistemic NPCs, Warfare & 1000-Year Simulation', () => {
+  it('resolves starting dungeons and highways across the zero axes without overriding history', () => {
+    // This seed also rolls an unrelated outer dungeon on top of the starting mine.
+    const world = createNewWorld({
+      seed: 'CROSS-ORIGIN-30',
+      race: 'dwarf',
+      classId: 'vanguard',
+      weaponFamily: 'axe',
+    });
+    const core = getRegionChunk(world, 0, 0);
+    const west = getRegionChunk(world, -1, 0);
+    expect(west.sites.length).toBeGreaterThanOrEqual(24);
+    expect(getHexTile(world, -2, 1).site?.type).toBe('abandoned_mine');
+    expect(getHexTile(world, -4, 2).site?.type).toBe('rift_cavern');
+    for (const site of core.sites) {
+      expect(getHexTile(world, site.hex.q, site.hex.r).site?.id).toBe(site.id);
+    }
+    for (const key of [...core.roadKeys, ...west.roadKeys]) {
+      const { q, r } = parseHexKey(key);
+      expect(getHexTile(world, q, r).isRoad, key).toBe(true);
+    }
+    const original = getHexTile(world, -4, 2).site!;
+    const tomb = { ...original, type: 'ancestor_tomb' as const, id: 'tomb' };
+    world.mutations['-4,2'] = { hexKey: '-4,2', siteOverride: tomb, chronicleIds: [] };
+    expect(getHexTile(world, -4, 2).site).toEqual(tomb);
+  });
+
+  it('keeps displaced quests nearby and moves the cult with its rift when both sites have history', () => {
+    const world = createNewWorld({
+      seed: 'CROSS-ORIGIN-871',
+      race: 'dwarf',
+      classId: 'vanguard',
+      weaponFamily: 'axe',
+    });
+    expect(getHexTile(world, -2, 1).site?.type).toBe('town');
+    expect(getHexTile(world, -4, 2).site?.type).toBe('catacomb');
+    expect(world.quests).toHaveLength(2);
+    for (const quest of world.quests) {
+      const isRift = quest.kind === 'purge_rift';
+      const origin = isRift ? { q: -4, r: 2 } : { q: -2, r: 1 };
+      const { q, r } = quest.targetHex;
+      const tile = getHexTile(world, q, r);
+      expect(hexDistance(origin, quest.targetHex)).toBe(1);
+      expect(world.discovered[coordKey(quest.targetHex)]).toBe(true);
+      expect(tile.site?.type).toBe(isRift ? 'rift_cavern' : 'abandoned_mine');
+      expect(quest.description).toContain(`(${q}, ${r})`);
+      if (isRift) expect(tile.activeThreat?.archetype).toBe('rift_cult');
+    }
+  });
+
   it('streams infinite coordinates & outer 16x16 regions deterministically without NaNs or crashes', () => {
     const world = createNewWorld({
       seed: 'INFINITE-WORLD',
@@ -26,14 +76,54 @@ describe('Infinite 16x16 Regions, Epistemic NPCs, Warfare & 1000-Year Simulation
       expect(world.discovered[`${f.capitalHex.q},${f.capitalHex.r}`]).toBe(true);
     }
 
-    // Outer region chunk (1, 0) must contain a hub, satellites, dungeons, and connecting roads!
+    // Outer region chunk (1, 0) must be richly populated (25+ sites including wonders, hubs, dungeons & roads)
     const outer = getRegionChunk(world, 1, 0);
-    expect(outer.sites.length).toBeGreaterThanOrEqual(6);
+    expect(outer.sites.length).toBeGreaterThanOrEqual(25);
     expect(outer.roadKeys.length).toBeGreaterThan(0);
     const hasDungeon = outer.sites.some((s) =>
       ['catacomb', 'abandoned_mine', 'ruined_keep', 'arcane_spire', 'rift_cavern'].includes(s.type),
     );
     expect(hasDungeon).toBe(true);
+    const hasWonder = outer.sites.some((s) =>
+      ['ruined_waystation', 'bandit_camp', 'oasis_spring', 'monolith_ring', 'caravan_wreck', 'beast_den'].includes(s.type),
+    );
+    expect(hasWonder).toBe(true);
+
+    // Overworld auto-explore & nearby landmark directory helpers
+    const landmarks = listNearbyOverworldLandmarks(world, 12);
+    expect(landmarks.length).toBeGreaterThanOrEqual(6);
+    const autoTarget = findNextOverworldTarget(world);
+    expect(autoTarget).not.toBeNull();
+    expect(autoTarget.distance).toBeGreaterThanOrEqual(1);
+    expect(autoTarget.name.length).toBeGreaterThan(0);
+  });
+
+  it('advances slow 24-hour Shichen time without burning days on short treks, and wraps cleanly on full days', () => {
+    const world = createNewWorld({
+      seed: 'SHICHEN-PACING-TEST',
+      race: 'human',
+      classId: 'ranger',
+      weaponFamily: 'bow',
+    });
+
+    expect(world.hourOfDay).toBe(8);
+    expect(getShichenLabel(8)).toBe('晨時');
+    const initRations = world.hero.consumables.rations;
+
+    // 6-hour trek should NOT advance day or burn rations
+    advanceWorldHours(world, 6, true);
+    expect(world.hourOfDay).toBe(14);
+    expect(getShichenLabel(14)).toBe('午後');
+    expect(world.dayOfYear).toBe(1);
+    expect(world.totalDaysElapsed).toBe(0);
+    expect(world.hero.consumables.rations).toBe(initRations);
+
+    // 18 more hours (total 24h) wraps to 08:00 next day and burns 1 ration
+    advanceWorldHours(world, 18, true);
+    expect(world.hourOfDay).toBe(8);
+    expect(world.dayOfYear).toBe(2);
+    expect(world.totalDaysElapsed).toBe(1);
+    expect(world.hero.consumables.rations).toBe(initRations - 1);
   });
 
   it('enforces epistemic filtering so NPCs repeatedly reveal unique unknown facts including outer regions', () => {

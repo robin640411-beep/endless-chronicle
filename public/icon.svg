@@ -1,14 +1,9 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" shape-rendering="crispEdges">
-  <rect width="16" height="16" fill="#061317"/>
-  <rect x="1" y="1" width="14" height="1" fill="#2dd4bf"/>
-  <rect x="1" y="14" width="14" height="1" fill="#2dd4bf"/>
-  <rect x="1" y="1" width="1" height="14" fill="#2dd4bf"/>
-  <rect x="14" y="1" width="1" height="14" fill="#2dd4bf"/>
-  <rect x="7" y="2" width="2" height="2" fill="#e879f9"/>
-  <rect x="6" y="4" width="4" height="1" fill="#a3e635"/>
-  <rect x="4" y="5" width="8" height="2" fill="#2dd4bf"/>
-  <rect x="5" y="7" width="2" height="2" fill="#e87a5d"/>
-  <rect x="9" y="7" width="2" height="2" fill="#e87a5d"/>
-  <rect x="7" y="7" width="2" height="5" fill="#e2f0ec"/>
-  <rect x="4" y="11" width="8" height="2" fill="#e87a5d"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48">
+  <rect width="48" height="48" fill="#0c1724" rx="6"/>
+  <g fill="none" stroke="#b89058" stroke-width="1.5">
+    <path d="M24 2 41 24 24 46 7 24Z"/>
+    <circle cx="24" cy="24" r="15"/>
+  </g>
+  <path fill="#ffdb8d" d="m24 3 4 17 17 4-17 3-4 18-4-18-17-3 17-4z"/>
+  <path fill="#80e0d6" stroke="#122334" stroke-width="2" d="m24 18 5 6-5 6-5-6z"/>
 </svg>

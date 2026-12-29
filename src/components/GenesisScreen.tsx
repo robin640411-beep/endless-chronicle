@@ -1,20 +1,67 @@
-import { useState, type ChangeEvent } from 'react';
-import { BookOpen, Dices, Flame, Shield, Sparkles, Upload } from 'lucide-react';
+import { useState, type ChangeEvent, type ReactNode } from 'react';
+import {
+  ArrowLeft,
+  ArrowRight,
+  Axe,
+  BookOpen,
+  BowArrow,
+  CalendarDays,
+  Check,
+  Compass,
+  Cross,
+  Dices,
+  Eye,
+  Feather,
+  Hourglass,
+  Shield,
+  ShieldHalf,
+  Sparkles,
+  Sword,
+  Swords,
+  TentTree,
+  Upload,
+  WandSparkles,
+  X,
+  type LucideIcon,
+} from 'lucide-react';
 import { WEAPON_FAMILY_LABELS, WEAPON_SKILLS } from '../engine/items';
-import { CLASS_LIST, RACE_LIST } from '../engine/racesAndClasses';
+import { CLASS_LIST, CLASSES, RACE_LIST, RACES } from '../engine/racesAndClasses';
 import type { ClassId, RaceId, WeaponFamily } from '../engine/types';
 import { createNewWorld } from '../engine/worldGen';
 import { useGameStore } from '../store/gameStore';
-import { APP_BUILD_ID } from '../store/persistence';
-import { RaceCrest } from './RaceCrest';
+import { RaceCrest, kinPortrait } from './RaceCrest';
+import './genesis.css';
 
-const SEED_PREFIXES = ['SALT', 'QUD', 'ASH', 'BRONZE', 'SPORE', 'RIFT', 'IRON', 'STAR'];
+const SEED_PREFIXES = ['鹽漠', '灰霧', '餘燼', '青銅', '孢窟', '裂隙', '黑鐵', '星穹'];
+const callings: Record<ClassId, LucideIcon> = {
+  vanguard: ShieldHalf,
+  ranger: TentTree,
+  delver: Compass,
+  arcanist: Sparkles,
+  templar: Cross,
+  sellsword: Swords,
+};
+const weapons: Record<WeaponFamily, [LucideIcon, string]> = {
+  sword: [Sword, '長劍'],
+  axe: [Axe, '重斧'],
+  bow: [BowArrow, '弓弩'],
+  dagger: [Sword, '匕首'],
+  staff: [WandSparkles, '法杖'],
+};
 
 function createRandomSeed(): string {
   const prefix = SEED_PREFIXES[Math.floor(Math.random() * SEED_PREFIXES.length)];
-  const token = Math.random().toString(36).slice(2, 6).toUpperCase();
-  const num = Math.floor(Math.random() * 90 + 10);
-  return `${prefix}-${token}-${num}`;
+  const code = Math.floor(Math.random() * 9000 + 1000);
+  return `${prefix}-${code}`;
+}
+
+function Title({ children, sub }: { children: ReactNode; sub: string }) {
+  return (
+    <h2 className="folio-title">
+      {children}
+      <small>{sub}</small>
+    </h2>
+  );
 }
 
 export function GenesisScreen() {
@@ -22,385 +69,282 @@ export function GenesisScreen() {
   const importWorldJson = useGameStore((s) => s.importWorldJson);
   const updateResetNotice = useGameStore((s) => s.updateResetNotice);
   const dismissUpdateResetNotice = useGameStore((s) => s.dismissUpdateResetNotice);
-
-  const [seed, setSeed] = useState(() => createRandomSeed());
-  const [preHistoryYears, setPreHistoryYears] = useState<number>(200);
+  const lastToast = useGameStore((s) => s.lastToast);
+  const [seed, setSeed] = useState(createRandomSeed);
+  const [preHistoryYears, setPreHistoryYears] = useState(200);
   const [heroName, setHeroName] = useState('');
   const [race, setRace] = useState<RaceId>('dwarf');
   const [classId, setClassId] = useState<ClassId>('vanguard');
   const [weaponFamily, setWeaponFamily] = useState<WeaponFamily>('axe');
-  const [previewWorld, setPreviewWorld] = useState<ReturnType<typeof createNewWorld> | null>(null);
+  const [preview, setPreview] = useState<ReturnType<typeof createNewWorld> | null>(null);
+  const kin = RACES[race];
+  const vocation = CLASSES[classId];
+  const options = { seed, preHistoryYears, heroName, race, classId, weaponFamily };
 
-  const selectedRace = RACE_LIST.find((r) => r.id === race)!;
-  const selectedClass = CLASS_LIST.find((c) => c.id === classId)!;
-
-  const handleRunGenesis = () => {
-    const generated = createNewWorld({
-      seed,
-      preHistoryYears,
-      heroName,
-      race,
-      classId,
-      weaponFamily,
-    });
-    setPreviewWorld(generated);
-  };
-
-  const handleEnterWorld = () => {
-    startNewWorld({
-      seed,
-      preHistoryYears,
-      heroName,
-      race,
-      classId,
-      weaponFamily,
-    });
-  };
-
-  const handleImport = (e: ChangeEvent<HTMLInputElement>) => {
+  const handleImport = async (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === 'string') {
-        importWorldJson(reader.result);
-      }
-    };
-    reader.readAsText(file);
+    e.target.value = '';
+    try {
+      importWorldJson(await file.text());
+    } catch {
+      useGameStore.setState({ lastToast: '無法讀取存檔，請重新選擇世界存檔檔案。' });
+    }
   };
 
-  if (previewWorld) {
+  if (preview) {
     return (
-      <div className="h-[100dvh] w-screen overflow-y-auto bg-[#061317] px-3 sm:px-4 py-5 pb-safe flex items-start sm:items-center justify-center">
-        <div className="qud-panel max-w-4xl w-full p-5 md:p-7 space-y-5 relative">
-          <div className="flex flex-wrap items-center justify-between gap-4 border-b border-teal-500/30 pb-4">
-            <div>
-              <div className="font-numeric text-xs tracking-[0.22em] text-lime-400 uppercase">
-                // WORLD GENESIS COMPLETE ・ 遠古預模擬 {previewWorld.preHistoryYears} 年
-              </div>
-              <h1 className="font-chronicle text-2xl sm:text-4xl font-bold text-[#e2f0ec] mt-1">
-                《{previewWorld.mythos.worldName}》已然誕生
-              </h1>
-              <p className="text-xs sm:text-sm text-teal-300/80 mt-1 font-numeric">
-                紀元 {previewWorld.year} 年（第 {previewWorld.era.number} 紀元・{previewWorld.era.name}）｜SEED:{' '}
-                <span className="text-[#f4a261]">{previewWorld.seed}</span>
+      <div className="genesis genesis-preview" key="prologue">
+        <main className="prologue">
+          <header>
+            <div className="prologue-head">
+              <small>創世序章</small>
+              <h1>{preview.mythos.worldName}</h1>
+              <p>
+                第 {preview.era.number} 紀元・{preview.era.name}　{preview.year} 年
               </p>
             </div>
-            <div className="flex items-center gap-3 qud-inset px-3.5 py-2.5">
-              <RaceCrest race={previewWorld.hero.race} size={50} />
-              <div>
-                <div className="text-[10px] font-numeric text-lime-400">[GEN-01 冒險者]</div>
-                <div className="font-chronicle font-bold text-[#e2f0ec]">{previewWorld.hero.name}</div>
-                <div className="text-xs text-teal-300/80">
-                  {selectedRace.name}・{selectedClass.name}・{WEAPON_FAMILY_LABELS[weaponFamily].name}
-                </div>
-              </div>
-            </div>
-          </div>
-
-          <div className="grid md:grid-cols-2 gap-4">
-            <div className="qud-inset p-4 space-y-2.5">
-              <div className="flex items-center gap-2 text-teal-300 font-numeric font-bold text-sm">
-                <Sparkles className="w-4 h-4 text-fuchsia-400" />
-                ┌ 創世神話與原初四神 ┐
-              </div>
-              <p className="text-xs sm:text-sm leading-relaxed text-[#d6e8e4]">{previewWorld.mythos.creationMyth}</p>
-              <div className="grid grid-cols-2 gap-2 pt-2">
-                {previewWorld.mythos.deities.map((d) => (
-                  <div
-                    key={d.id}
-                    className="bg-[#091b21] border border-teal-500/30 px-2.5 py-2 text-xs"
-                  >
-                    <div className="font-bold text-teal-200">
-                      {d.name} <span className="text-lime-400 font-numeric">[{d.domain}]</span>
-                    </div>
-                    <div className="text-teal-400/75 mt-0.5">象徵：{d.symbol}</div>
+          </header>
+          <div className="prologue-columns">
+            <section>
+              <Title sub="神話">創世神話與原初四神</Title>
+              <p>{preview.mythos.creationMyth}</p>
+              <div className="deities">
+                {preview.mythos.deities.map((d) => (
+                  <div key={d.id}>
+                    <b>{d.name}</b> · {d.domain}
+                    <p>象徵物　{d.symbol}</p>
                   </div>
                 ))}
               </div>
-            </div>
-
-            <div className="qud-inset p-4 space-y-2.5">
-              <div className="flex items-center gap-2 text-[#e87a5d] font-numeric font-bold text-sm">
-                <Flame className="w-4 h-4" />
-                ┌ {previewWorld.preHistoryYears} 年遠古大事記 ┐
-              </div>
-              <div className="space-y-2 max-h-56 overflow-y-auto pr-1 text-xs leading-relaxed text-[#cfe3df]">
-                {previewWorld.preHistoryHighlights.map((line, i) => (
-                  <div
-                    key={i}
-                    className="border-l-2 border-[#e87a5d] pl-2.5 py-0.5 bg-[#091b21]/70"
-                  >
-                    {line}
-                  </div>
+            </section>
+            <section>
+              <Title sub="編年">{preview.preHistoryYears} 年遠古大事記</Title>
+              <ol className="prologue-history" tabIndex={0}>
+                {preview.preHistoryHighlights.map((line, i) => (
+                  <li key={i}>{line}</li>
                 ))}
-              </div>
+              </ol>
+            </section>
+          </div>
+          <section className="first-vow">
+            <RaceCrest race={race} size={76} />
+            <div>
+              <b>{preview.hero.name}</b>　{kin.name} · {vocation.name} ·{' '}
+              {WEAPON_FAMILY_LABELS[weaponFamily].name}
+              <p>
+                <span>個人命願</span>　{preview.hero.personalVow.title}
+              </p>
+              <p>{preview.hero.personalVow.description}</p>
             </div>
-          </div>
-
-          <div className="bg-[#0d252d] border border-lime-400/45 p-3.5 text-xs sm:text-sm text-[#e2f0ec]">
-            <span className="text-lime-400 font-numeric font-bold">[個人命願] </span>
-            <span className="font-bold">{previewWorld.hero.personalVow.title}</span> —{' '}
-            <span className="text-teal-200/85">{previewWorld.hero.personalVow.description}</span>
-          </div>
-
-          <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
-            <button
-              onClick={() => setPreviewWorld(null)}
-              className="px-4 py-2.5 border border-teal-500/40 text-teal-200 hover:bg-teal-950/60 text-sm font-numeric cursor-pointer"
-            >
-              ← 返回調整種子與角色
+          </section>
+          <footer>
+            <button className="return-to-creation" onClick={() => setPreview(null)}>
+              <ArrowLeft /> 返回調整
             </button>
+            <small>{preview.seed}</small>
             <button
-              onClick={handleEnterWorld}
-              className="px-7 py-3 bg-teal-400 text-[#051115] border-2 border-lime-300 font-numeric font-black text-sm sm:text-base hover:bg-lime-300 transition cursor-pointer"
+              className="chronicle-action"
+              onClick={() => startNewWorld({ ...options, seed: preview.seed })}
             >
-              踏入《{previewWorld.mythos.worldName}》展開第 1 世代冒險 →
+              展開第 1 世代冒險 <ArrowRight />
             </button>
-          </div>
-        </div>
+          </footer>
+        </main>
       </div>
     );
   }
 
   return (
-    <div className="h-[100dvh] w-screen overflow-y-auto bg-[#061317] px-3 sm:px-4 py-5 pb-safe">
-      <div className="max-w-6xl mx-auto space-y-4">
-        {updateResetNotice && (
-          <div className="qud-panel px-4 py-3 border-lime-400/80 bg-[#0c261d]/95 flex items-center justify-between gap-3">
-            <div className="text-xs sm:text-sm font-numeric text-lime-200 flex items-center gap-2">
-              <Sparkles className="w-4 h-4 text-lime-400 shrink-0" />
-              <span>{updateResetNotice}</span>
+    <div className="genesis" key="creation">
+      <header className="dawn">
+        <div className="dawn-art" aria-hidden />
+        <div className="dawn-content">
+          <div className="chronicle-logo">
+            <div className="chronicle-star" aria-hidden>
+              <i />
+              <i />
+              <i />
+              <i />
             </div>
+            <h1>無盡編年史</h1>
+            <p>無盡世代・手掌冒險史詩</p>
+          </div>
+        </div>
+        <label className="open-save">
+          <Upload size={15} /> 匯入存檔
+          <input
+            type="file"
+            aria-label="匯入世界存檔"
+            accept=".json"
+            onChange={handleImport}
+            className="sr-only"
+          />
+        </label>
+      </header>
+      <main className="genesis-sheet">
+        {(updateResetNotice || lastToast) && (
+          <div className="genesis-notice" role="status">
+            {lastToast || updateResetNotice}
             <button
-              type="button"
-              onClick={dismissUpdateResetNotice}
-              className="px-2.5 py-1 border border-lime-400/50 text-[11px] font-numeric text-lime-300 hover:bg-lime-400/20 cursor-pointer shrink-0"
+              aria-label="關閉通知"
+              onClick={() => {
+                dismissUpdateResetNotice();
+                useGameStore.getState().clearToast();
+              }}
             >
-              知道了
+              <X size={16} />
             </button>
           </div>
         )}
-
-        {/* Caves of Qud Chrome Terminal Masthead */}
-        <div className="qud-panel p-4 sm:p-6 flex flex-wrap items-center justify-between gap-4 border-teal-400/50">
-          <div>
-            <div className="font-numeric text-[11px] tracking-[0.25em] text-lime-400 uppercase">
-              ╔══ ENDLESS CHRONICLE // 鹽海青銅 × 生化異界活體神話 RPG ══╗
+        <div className="genesis-columns">
+          <section>
+            <Title sub="血脈">選擇種族</Title>
+            <div className="kin-picks">
+              {RACE_LIST.map((r) => (
+                <button
+                  key={r.id}
+                  aria-pressed={race === r.id}
+                  onClick={() => setRace(r.id)}
+                  title={r.epithet}
+                >
+                  <span className="kin-art" style={kinPortrait(r.id)} />
+                  <span>{r.name}</span>
+                  {race === r.id && (
+                    <i>
+                      <Check size={14} strokeWidth={3} />
+                    </i>
+                  )}
+                </button>
+              ))}
             </div>
-            <h1 className="font-chronicle text-3xl md:text-4xl font-black text-[#e2f0ec] mt-1 flex flex-wrap items-center gap-2.5">
-              無盡編年史
-              <span className="text-xs font-numeric font-normal px-2 py-0.5 bg-[#040d11] border border-fuchsia-400/50 text-fuchsia-300">
-                16×16 PIXEL ATLAS
-              </span>
-              <span className="text-[11px] font-numeric font-normal px-2 py-0.5 bg-[#040d11] border border-teal-400/50 text-teal-300">
-                BUILD {APP_BUILD_ID}
-              </span>
-            </h1>
-            <p className="text-xs sm:text-sm text-teal-200/75 mt-1.5 max-w-2xl leading-relaxed">
-              世界自創世神話與兩百年異質王朝戰火起步、向無限板塊延伸。生命必然凋零，你的遺骸與傳家神兵將永刻地圖；你亦可隨時封筆進入「傳說模式」細讀整座世界的歷史。
-            </p>
-          </div>
-          <label className="inline-flex items-center gap-2 px-4 py-2 border border-teal-400/50 bg-[#040d11] hover:border-lime-400 text-teal-200 hover:text-lime-300 text-xs sm:text-sm font-numeric cursor-pointer transition">
-            <Upload className="w-4 h-4" />
-            匯入既有世界存檔 (.JSON)
-            <input type="file" accept=".json" onChange={handleImport} className="hidden" />
-          </label>
-        </div>
-
-        <div className="grid lg:grid-cols-12 gap-4">
-          {/* Left: World Seed & 8 Exotic Pixel Races */}
-          <div className="lg:col-span-7 qud-panel p-4 sm:p-5 space-y-4">
-            <div className="grid sm:grid-cols-3 gap-3">
-              <div className="sm:col-span-2">
-                <label className="block text-xs font-numeric text-teal-300 mb-1">
-                  [WORLD SEED] 世界創世種子
-                </label>
-                <div className="flex gap-2">
-                  <input
-                    value={seed}
-                    onChange={(e) => setSeed(e.target.value)}
-                    className="flex-1 bg-[#040d11] border border-teal-500/40 px-3 py-2 text-sm font-numeric text-lime-300 focus:outline-none focus:border-lime-400"
-                  />
+            <div className="kin-info">
+              <h3>
+                {kin.name} <span>·　{kin.epithet}</span>
+              </h3>
+              <p>{kin.description}</p>
+              <div className="kin-traits">
+                <span>
+                  <Hourglass />
+                  {kin.lifespan ? '壽命 ' + kin.lifespan + ' 歲' : '永生'}
+                </span>
+                <span>
+                  <Eye />
+                  視野 {kin.visionRadius} 格
+                </span>
+                <span>
+                  <Shield />
+                  護甲 +{kin.naturalArmor}
+                </span>
+                <span>抗腐化 {Math.round(kin.corruptionResist * 100)}%</span>
+                <span>抗疤 {Math.round(kin.scarResist * 100)}%</span>
+              </div>
+            </div>
+          </section>
+          <section className="training">
+            <Title sub="天職">選擇職業</Title>
+            <div className="vocation-picks">
+              {CLASS_LIST.map((c) => {
+                const Icon = callings[c.id];
+                return (
                   <button
-                    type="button"
-                    onClick={() => setSeed(createRandomSeed())}
-                    className="px-3 py-2 border border-teal-500/40 bg-[#040d11] hover:border-lime-400 text-teal-300 hover:text-lime-300 cursor-pointer"
-                    title="隨機種子"
+                    key={c.id}
+                    aria-pressed={classId === c.id}
+                    onClick={() => setClassId(c.id)}
+                    title={c.description}
                   >
-                    <Dices className="w-4 h-4" />
-                  </button>
-                </div>
-              </div>
-              <div>
-                <label className="block text-xs font-numeric text-teal-300 mb-1">
-                  [PRE-HISTORY] 預模擬
-                </label>
-                <div className="grid grid-cols-3 gap-1">
-                  {[100, 200, 500].map((y) => (
-                    <button
-                      key={y}
-                      type="button"
-                      onClick={() => setPreHistoryYears(y)}
-                      className={`py-2 text-xs font-numeric border cursor-pointer transition ${
-                        preHistoryYears === y
-                          ? 'bg-teal-400/20 border-lime-400 text-lime-300 font-bold'
-                          : 'bg-[#040d11] border-teal-900 text-teal-400/75 hover:border-teal-400/50'
-                      }`}
-                    >
-                      {y}年
-                    </button>
-                  ))}
-                </div>
-              </div>
-            </div>
-
-            <div>
-              <label className="block text-xs font-numeric text-teal-300 mb-2">
-                [KIN / RACE] 選擇 8 大異質種族（決定壽命、腐化抗性與像素外觀）
-              </label>
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                {RACE_LIST.map((r) => {
-                  const active = race === r.id;
-                  return (
-                    <button
-                      key={r.id}
-                      type="button"
-                      onClick={() => setRace(r.id)}
-                      className={`text-left p-2 border transition cursor-pointer flex items-center gap-2 ${
-                        active
-                          ? 'bg-teal-950/75 border-lime-400 shadow-md shadow-teal-950/60'
-                          : 'bg-[#040d11]/90 border-teal-900/90 hover:border-teal-400/60'
-                      }`}
-                    >
-                      <RaceCrest race={r.id} size={36} />
-                      <div className="min-w-0">
-                        <div className={`text-xs font-bold truncate ${active ? 'text-lime-300' : 'text-[#e2f0ec]'}`}>
-                          {r.name}
-                        </div>
-                        <div className="text-[10px] font-numeric text-teal-400/80">
-                          {r.lifespan ? `~${r.lifespan}歲` : '不朽石骸'}
-                        </div>
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
-              <div className="mt-2.5 qud-inset p-3 text-xs text-[#d6e8e4] flex items-start gap-3">
-                <RaceCrest race={selectedRace.id} size={52} />
-                <div className="space-y-1">
-                  <div className="font-bold text-lime-300">
-                    {selectedRace.name}・<span className="text-[#e87a5d]">{selectedRace.epithet}</span>
-                  </div>
-                  <p className="leading-relaxed text-teal-100/85">{selectedRace.description}</p>
-                  <div className="text-[11px] text-teal-300 font-numeric">
-                    視野 {selectedRace.visionRadius} 格 ｜ 天生護甲 +{selectedRace.naturalArmor} ｜ 腐化抗性{' '}
-                    {Math.round(selectedRace.corruptionResist * 100)}% ｜ 抗疤{' '}
-                    {Math.round(Math.max(0, selectedRace.scarResist) * 100)}%
-                  </div>
-                </div>
-              </div>
-            </div>
-          </div>
-
-          {/* Right: Class, Weapon Family & Hero Name */}
-          <div className="lg:col-span-5 qud-panel p-4 sm:p-5 space-y-4 flex flex-col justify-between">
-            <div className="space-y-4">
-              <div>
-                <label className="block text-xs font-numeric text-teal-300 mb-1">
-                  [CALLING NAME] 英雄姓名（留空自動命名）
-                </label>
-                <input
-                  value={heroName}
-                  onChange={(e) => setHeroName(e.target.value)}
-                  placeholder="例如：索林・鐵砧（留空自動生成）"
-                  className="w-full bg-[#040d11] border border-teal-500/40 px-3 py-2 text-sm text-[#e2f0ec] focus:outline-none focus:border-lime-400"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-numeric text-teal-300 mb-1.5">
-                  [VOCATION] 6 大職業（被動天賦＋核心奧義）
-                </label>
-                <div className="grid grid-cols-2 gap-2">
-                  {CLASS_LIST.map((c) => (
-                    <button
-                      key={c.id}
-                      type="button"
-                      onClick={() => setClassId(c.id)}
-                      className={`p-2.5 border text-left cursor-pointer transition ${
-                        classId === c.id
-                          ? 'bg-teal-950/75 border-lime-400'
-                          : 'bg-[#040d11]/90 border-teal-900/90 hover:border-teal-400/50'
-                      }`}
-                    >
-                      <div className={`text-xs font-bold ${classId === c.id ? 'text-lime-300' : 'text-[#e2f0ec]'}`}>
-                        {c.name}
-                      </div>
-                      <div className="text-[10px] text-[#e87a5d] font-numeric mt-0.5">奧義：{c.art.name}</div>
-                    </button>
-                  ))}
-                </div>
-                <div className="mt-2 qud-inset p-2.5 text-xs text-teal-100/85">
-                  <span className="text-lime-400 font-bold">被動「{selectedClass.passiveName}」：</span>
-                  {selectedClass.passiveDescription}
-                </div>
-              </div>
-
-              <div>
-                <label className="block text-xs font-numeric text-teal-300 mb-1.5">
-                  [ARSENAL] 5 大武器流派（武器決定戰鬥 3 招，自由混搭！）
-                </label>
-                <div className="grid grid-cols-5 gap-1.5">
-                  {(Object.keys(WEAPON_FAMILY_LABELS) as WeaponFamily[]).map((wf) => (
-                    <button
-                      key={wf}
-                      type="button"
-                      onClick={() => setWeaponFamily(wf)}
-                      className={`py-2 px-1 border text-center text-[11px] cursor-pointer transition ${
-                        weaponFamily === wf
-                          ? 'bg-teal-400/20 border-lime-400 text-lime-300 font-bold'
-                          : 'bg-[#040d11] border-teal-900 text-teal-300/70 hover:border-teal-400/50'
-                      }`}
-                    >
-                      {WEAPON_FAMILY_LABELS[wf].name.replace('系', '')}
-                    </button>
-                  ))}
-                </div>
-                <div className="mt-1.5 text-[11px] flex flex-wrap gap-1.5">
-                  {WEAPON_SKILLS[weaponFamily].map((sk) => (
-                    <span
-                      key={sk.id}
-                      className="px-2 py-0.5 bg-[#040d11] border border-teal-500/35 text-[#f4a261] font-numeric"
-                    >
-                      {sk.name}
+                    <Icon />
+                    <span>
+                      {c.name}
+                      <small>{c.art.name}</small>
                     </span>
-                  ))}
-                </div>
-              </div>
+                  </button>
+                );
+              })}
             </div>
-
-            <button
-              type="button"
-              onClick={handleRunGenesis}
-              className="w-full py-3.5 bg-teal-400 text-[#051115] border-2 border-lime-300 font-numeric font-black text-sm sm:text-base tracking-wide hover:bg-lime-300 transition cursor-pointer flex items-center justify-center gap-2"
-            >
-              <BookOpen className="w-5 h-5" />
-              演算創世神話與 {preHistoryYears} 年遠古歷史 →
-            </button>
+            <p className="calling-note">
+              <b>{vocation.passiveName}</b>　{vocation.passiveDescription}
+            </p>
+            <Title sub="武藝">起始武器</Title>
+            <div className="arsenal">
+              {(Object.keys(weapons) as WeaponFamily[]).map((w) => {
+                const [Icon, label] = weapons[w];
+                return (
+                  <button
+                    key={w}
+                    aria-pressed={weaponFamily === w}
+                    onClick={() => setWeaponFamily(w)}
+                    title={WEAPON_FAMILY_LABELS[w].style}
+                  >
+                    <Icon className={w === 'dagger' ? 'knife-icon' : ''} />
+                    <span>{label}</span>
+                    <span className="sr-only">{WEAPON_FAMILY_LABELS[w].name}</span>
+                  </button>
+                );
+              })}
+            </div>
+            <div className="skill-list">
+              {WEAPON_SKILLS[weaponFamily].map((sk) => (
+                <span key={sk.id} title={sk.description}>
+                  {sk.name}
+                </span>
+              ))}
+            </div>
+          </section>
+        </div>
+        <div className="genesis-controls">
+          <div>
+            <label htmlFor="world-seed">
+              <Compass />
+              世界種子
+            </label>
+            <div className="hero-field">
+              <input id="world-seed" value={seed} onChange={(e) => setSeed(e.target.value)} />
+              <button title="隨機種子" aria-label="隨機種子" onClick={() => setSeed(createRandomSeed())}>
+                <Dices size={18} />
+              </button>
+            </div>
           </div>
+          <div>
+            <span>
+              <CalendarDays />
+              遠古歷史
+            </span>
+            <div className="year-picks">
+              {[100, 200, 500].map((y) => (
+                <button key={y} aria-pressed={preHistoryYears === y} onClick={() => setPreHistoryYears(y)}>
+                  {y} 年
+                </button>
+              ))}
+            </div>
+          </div>
+          <div>
+            <label htmlFor="hero-name">
+              <Feather />
+              英雄姓名
+            </label>
+            <div className="hero-field">
+              <input
+                id="hero-name"
+                value={heroName}
+                onChange={(e) => setHeroName(e.target.value)}
+                placeholder="留空隨機命名"
+              />
+            </div>
+          </div>
+          <button
+            className="chronicle-action"
+            onClick={() => {
+              const w = createNewWorld(options);
+              setSeed(w.seed);
+              setPreview(w);
+            }}
+          >
+            <BookOpen /> 創造世界 <ArrowRight />
+            <span className="sr-only">演算創世神話與 {preHistoryYears} 年遠古歷史</span>
+          </button>
         </div>
-
-        <div className="flex flex-wrap items-center justify-center gap-4 text-[11px] font-numeric text-teal-400/70 pb-2">
-          <span className="inline-flex items-center gap-1.5">
-            <Shield className="w-3.5 h-3.5 text-lime-400" /> 100% 離線可玩（支援選配 Gemini API）
-          </span>
-          <span>//</span>
-          <span>16×16 像素圖塊無限串流</span>
-          <span>//</span>
-          <span>隨時封筆進入傳說模式</span>
-        </div>
-      </div>
+      </main>
     </div>
   );
 }

@@ -1,0 +1,836 @@
+.genesis {
+  --gilt: #efc477;
+  --cream: #f6e9d4;
+  --ink: #080f19;
+  --rule: #374352;
+  --sheet: min(100%, 540px);
+  --spacing: 12px;
+  width: 100%;
+  height: 100dvh;
+  overflow-y: auto;
+  background: radial-gradient(ellipse at 50% 40%, #112334, transparent 70%), var(--ink);
+  color: #c9d3db;
+  font-size: 14px;
+  padding-bottom: max(22px, env(safe-area-inset-bottom));
+}
+.genesis button,
+.open-save {
+  cursor: pointer;
+  transition:
+    background-color 0.18s,
+    border-color 0.18s,
+    color 0.18s,
+    filter 0.18s;
+}
+.genesis button:active {
+  transform: translateY(1px);
+}
+.genesis button svg {
+  flex-shrink: 0;
+}
+.dawn {
+  position: relative;
+  width: var(--sheet);
+  margin: auto;
+  height: 196px;
+  isolation: isolate;
+}
+.dawn-art,
+.prologue header {
+  background: url(../art/images/horizon.webp) center/100% 100% no-repeat;
+}
+.dawn-art {
+  position: absolute;
+  inset: 0 0 -13%;
+  z-index: -1;
+  mask-image: linear-gradient(black 65%, transparent 100%);
+}
+.dawn-content {
+  width: 100%;
+  height: 100%;
+  padding-inline: 16px;
+  margin: auto;
+  display: flex;
+  align-items: center;
+  background: linear-gradient(90deg, #031022c4, transparent 75%);
+}
+.chronicle-logo {
+  width: fit-content;
+  text-align: center;
+  filter: drop-shadow(0 3px 9px #030b12);
+}
+.chronicle-logo h1 {
+  font: 900 36px / 1.3 var(--font-serif);
+  letter-spacing: 0.1em;
+  padding-left: 0.1em;
+  background: linear-gradient(#fffce6 10%, #ffedbd 47%, #db9e4e 90%);
+  background-clip: text;
+  color: transparent;
+}
+.chronicle-logo p {
+  margin-top: 4px;
+  font: 600 13px / 1.4 var(--font-serif);
+  letter-spacing: 0.18em;
+  color: #ffdf9f;
+}
+.chronicle-star {
+  height: 36px;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  position: relative;
+  margin-bottom: 5px;
+}
+.chronicle-star::before {
+  content: '';
+  width: 80%;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, #f6c164 43%, transparent 46% 54%, #f6c164 57%, transparent);
+}
+.chronicle-star i {
+  position: absolute;
+  height: 100%;
+  aspect-ratio: 1;
+}
+.chronicle-star i:first-child {
+  clip-path: polygon(50% 0, 59% 42%, 100% 50%, 59% 58%, 50% 100%, 41% 58%, 0 50%, 41% 42%);
+  background: #ffe0a1;
+}
+.chronicle-star i:nth-child(2) {
+  width: 21px;
+  height: 21px;
+  transform: rotate(45deg);
+  border: 1px solid var(--gilt);
+}
+.chronicle-star i:nth-child(3),
+.chronicle-star i:last-child {
+  height: 5px;
+  transform: rotate(45deg);
+  background: var(--gilt);
+}
+.chronicle-star i:nth-child(3) {
+  left: 28%;
+}
+.chronicle-star i:last-child {
+  right: 28%;
+}
+.open-save {
+  position: absolute;
+  top: max(22px, env(safe-area-inset-top));
+  right: 3vw;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  border: 1px solid #cfb380a8;
+  padding: 8px 16px;
+  background: #08121dd9;
+  color: #fae8c9;
+  font-size: 13px;
+  border-radius: 3px;
+  box-shadow:
+    0 3px 12px #08121d69,
+    inset 0 0 10px #5c524533;
+}
+.open-save:hover,
+.open-save:focus-within {
+  border-color: var(--gilt);
+  background: #30281f;
+}
+.genesis-sheet {
+  width: var(--sheet);
+  margin: auto;
+  padding-inline: 14px;
+  position: relative;
+}
+.genesis-notice {
+  padding: 9px 12px;
+  border: 1px solid #bc9d60;
+  display: flex;
+  gap: 10px;
+  justify-content: space-between;
+  align-items: center;
+  background: #151f28;
+  color: var(--gilt);
+  margin-bottom: 14px;
+}
+.genesis-columns,
+.prologue-columns {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 20px;
+}
+.genesis-columns > section {
+  min-width: 0;
+  position: relative;
+}
+.training::before {
+  display: none;
+}
+.folio-title {
+  font: 700 21px/1.5 var(--font-serif);
+  color: var(--cream);
+  letter-spacing: 0.11em;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: var(--spacing);
+}
+.folio-title::before {
+  content: '';
+  width: 10px;
+  height: 10px;
+  border: 1px solid var(--gilt);
+  box-shadow: inset 0 0 0 2px var(--ink);
+  background: #d9ac61;
+  transform: rotate(45deg);
+  margin-left: 3px;
+}
+.folio-title small,
+.prologue-head small {
+  font:
+    600 11px/1.5 'Cinzel',
+    Georgia,
+    serif;
+  text-transform: uppercase;
+  color: #c0a371;
+  letter-spacing: 0.21em;
+}
+.folio-title::after {
+  height: 1px;
+  content: '';
+  flex: 1;
+  background: linear-gradient(90deg, #b69a634d, #b69a631c);
+}
+.kin-picks,
+.vocation-picks,
+.arsenal,
+.year-picks {
+  display: grid;
+  gap: 10px;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+.kin-picks button,
+.vocation-picks button,
+.arsenal button,
+.year-picks button,
+.hero-field {
+  border: 1px solid var(--rule);
+  border-radius: 4px;
+  background: linear-gradient(130deg, #1b2938a8, #0d1723);
+  position: relative;
+}
+.genesis [aria-pressed]:hover {
+  border-color: #b79c70;
+  filter: brightness(1.18);
+}
+.genesis [aria-pressed='true'] {
+  background: linear-gradient(125deg, #493620, #2b241d);
+  border-color: #f5cb7b;
+  color: #ffda94;
+  box-shadow:
+    0 0 14px #ec9a2320,
+    inset 0 0 0 2px #2b241d,
+    inset 0 0 0 3px #dfae5336;
+}
+.kin-picks button {
+  overflow: hidden;
+  height: 104px;
+  display: flex;
+  justify-content: center;
+  align-items: end;
+  isolation: isolate;
+  padding: 0 2px 7px;
+  font: 700 14px/1.4 var(--font-serif);
+  letter-spacing: 0.04em;
+  color: #f6f0e6;
+}
+.kin-art {
+  position: absolute;
+  z-index: -2;
+  width: 100%;
+  aspect-ratio: 1;
+  top: 0;
+  left: 0;
+  transition: transform 0.25s;
+}
+.kin-picks button:hover .kin-art {
+  transform: scale(1.045);
+}
+.kin-picks button::before {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  background: linear-gradient(transparent 47%, #0509103d 60%, #050910ed 89%);
+}
+.kin-picks [aria-pressed='true'] {
+  outline: 1px solid #efb857;
+  box-shadow: 0 0 18px #ec9a2338;
+}
+.kin-picks [aria-pressed='true']::before {
+  background: linear-gradient(transparent 42%, #140b00bb 80%, #3a2406 100%);
+}
+.kin-picks i {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  width: 19px;
+  height: 19px;
+  background: #f5c674;
+  color: #2d2016;
+  display: grid;
+  place-items: center;
+  transform: rotate(45deg);
+  box-shadow: 0 0 0 1px #442913;
+}
+.kin-picks i svg {
+  transform: rotate(-45deg);
+}
+.kin-info {
+  margin-top: var(--spacing);
+}
+.kin-info h3 {
+  font: 700 17px/1.7 var(--font-serif);
+  letter-spacing: 0.08em;
+  color: var(--gilt);
+}
+.kin-info h3 span {
+  font-size: 13px;
+  margin-left: 5px;
+  color: #d8bb8b;
+}
+.kin-info p,
+.calling-note {
+  font-size: 13px;
+  line-height: 1.7;
+  margin: 3px 0 0;
+  color: #bcc9d3;
+}
+.kin-traits,
+.kin-traits span,
+.genesis-controls label,
+.genesis-controls > div > span,
+.skill-list {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.kin-traits {
+  gap: 6px clamp(10px, 1.3vw, 20px);
+  flex-wrap: wrap;
+  margin-top: 9px;
+  font-size: 12px;
+  color: #92cdc9;
+}
+.kin-traits svg,
+.genesis-controls label svg,
+.genesis-controls > div > span svg {
+  width: 14px;
+  height: 14px;
+}
+.training {
+  display: flex;
+  flex-direction: column;
+}
+.vocation-picks {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.vocation-picks button {
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 8px 6px;
+  min-height: 62px;
+  font-weight: 600;
+  font-size: 13px;
+}
+.vocation-picks small {
+  display: block;
+  font-size: 11px;
+  font-weight: 400;
+  color: #8c9fb0;
+  margin-top: 2px;
+}
+.vocation-picks svg,
+.arsenal svg {
+  color: #91bdbb;
+  width: 25px;
+  height: 25px;
+  stroke-width: 1.55;
+}
+.training [aria-pressed='true'] :is(svg, small) {
+  color: #eac17e;
+}
+.calling-note {
+  margin: var(--spacing) 0;
+  min-height: 3.4em;
+}
+.calling-note b {
+  color: var(--gilt);
+}
+.arsenal {
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+}
+.arsenal button {
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  gap: 5px;
+  font-size: 13px;
+  min-height: clamp(60px, 7.9vh, 90px);
+}
+.skill-list {
+  justify-content: center;
+  gap: 13px;
+  color: #d5bf97;
+  font-size: 13px;
+  margin-top: var(--spacing);
+}
+.skill-list span + span::before {
+  content: '';
+  display: inline-block;
+  background: #97774f;
+  width: 4px;
+  height: 4px;
+  margin: 0 13px 3px 0;
+  transform: rotate(45deg);
+}
+.genesis-controls {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  align-items: end;
+  gap: 14px 10px;
+  margin-top: 20px;
+  padding-top: 16px;
+  border-top: 1px solid #a68e614a;
+}
+.genesis-controls > div:nth-child(3),
+.genesis-controls > .chronicle-action {
+  grid-column: 1 / -1;
+}
+.genesis-controls > div {
+  min-width: 0;
+}
+.genesis-controls label,
+.genesis-controls > div > span {
+  margin-bottom: 8px;
+  color: #ded5c1;
+  font-size: 13px;
+  letter-spacing: 0.06em;
+}
+.genesis-controls label svg,
+.genesis-controls > div > span svg,
+.hero-field button {
+  color: #dabb7d;
+}
+.hero-field {
+  display: flex;
+  height: 42px;
+  background: #070e16;
+}
+.hero-field input {
+  width: 100%;
+  min-width: 0;
+  outline: none;
+  padding: 0 12px;
+}
+.hero-field:focus-within {
+  border-color: var(--gilt);
+}
+.hero-field button {
+  width: 44px;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+.hero-field button:hover {
+  color: #fff;
+}
+#world-seed {
+  font: 500 13px var(--font-mono);
+  letter-spacing: 0.06em;
+}
+.year-picks {
+  grid-template-columns: repeat(3, 1fr);
+  gap: 5px;
+  height: 42px;
+  font-size: 13px;
+}
+.chronicle-action {
+  background: linear-gradient(108deg, #dfac55, #ffe2a2 49%, #eab965);
+  color: #2b1a0c;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+  box-shadow:
+    inset 0 0 0 2px #e8bb6a,
+    inset 0 0 0 3px #976527c9,
+    0 0 23px #ec9a231c;
+  border: 1px solid #ffde96;
+  border-radius: 4px;
+  height: 58px;
+  font: 900 18px/1.2 var(--font-serif);
+  letter-spacing: 0.14em;
+}
+.chronicle-action:hover {
+  filter: brightness(1.13);
+}
+.chronicle-action svg {
+  width: 20px;
+  height: 20px;
+}
+.genesis-preview {
+  display: flex;
+  padding: 3vh 0;
+  background:
+    linear-gradient(#07111baa, #060c14ed),
+    url(../art/images/horizon.webp) 65% top/cover;
+}
+.prologue {
+  width: min(100%, 540px);
+  margin: auto;
+  background: #0d1723;
+  border: 1px solid #9b8159;
+  box-shadow: 0 24px 80px #01060be0;
+}
+.prologue header {
+  height: clamp(155px, 23vh, 230px);
+  display: flex;
+  align-items: center;
+  border-bottom: 1px solid #c998526b;
+}
+.prologue-head {
+  padding: 0 4%;
+  text-shadow: 0 2px 9px #071019;
+}
+.prologue-head small {
+  color: var(--gilt);
+}
+.prologue-head h1 {
+  font: 900 clamp(27px, 3vw, 40px) / 1.6 var(--font-serif);
+  letter-spacing: 0.1em;
+  color: var(--cream);
+}
+.prologue-columns {
+  gap: 4%;
+  margin: 3% 4%;
+  font-size: 13px;
+  line-height: 1.9;
+}
+.prologue-columns .folio-title {
+  font-size: 17px;
+}
+.deities {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+  margin-top: 12px;
+  font-size: 12px;
+}
+.deities b,
+.first-vow b {
+  color: var(--gilt);
+}
+.deities p,
+.prologue footer small {
+  color: #9faebc;
+}
+.prologue-history {
+  max-height: 230px;
+  overflow: auto;
+  padding: 0 12px;
+  border-left: 1px solid #65543d;
+}
+.prologue-history li {
+  margin-bottom: 9px;
+}
+.first-vow,
+.prologue footer,
+.return-to-creation {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+}
+.first-vow {
+  margin: 0 4%;
+  padding: 14px 0;
+  border-block: 1px solid #9b81596b;
+  font-size: 13px;
+  line-height: 1.95;
+}
+.first-vow span {
+  color: #89d2cf;
+}
+.prologue footer {
+  padding: 2% 4%;
+  justify-content: space-between;
+}
+.prologue footer small {
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.prologue footer button {
+  flex-shrink: 0;
+}
+.prologue footer .chronicle-action {
+  font-size: 15px;
+  padding: 0 22px;
+  height: 48px;
+}
+.return-to-creation {
+  gap: 7px;
+  font-size: 14px;
+}
+.return-to-creation svg {
+  width: 16px;
+}
+.return-to-creation:hover {
+  color: var(--gilt);
+}
+@media (min-width: 961px) and (max-height: 815px) {
+  .dawn {
+    height: clamp(175px, 29vh, 231px);
+  }
+  .chronicle-logo h1 {
+    font-size: 54px;
+  }
+  .genesis {
+    --spacing: 10px;
+  }
+  .kin-picks button {
+    height: clamp(89px, 13vh, 108px);
+  }
+  .kin-art {
+    top: -6%;
+  }
+  .genesis-controls {
+    margin-top: 16px;
+    padding-top: 12px;
+  }
+  .vocation-picks button {
+    min-height: 52px;
+    padding-block: 6px;
+  }
+}
+@media (max-width: 1120px) {
+  .genesis {
+    --sheet: 93vw;
+  }
+  .vocation-picks button {
+    gap: 7px;
+    padding-inline: 8px;
+    font-size: 13px;
+  }
+  .vocation-picks,
+  .kin-picks,
+  .arsenal {
+    gap: 7px;
+  }
+  .kin-picks button {
+    height: min(12vw, 13.9vh);
+    font-size: 14px;
+  }
+}
+@media (max-width: 960px) {
+  .genesis {
+    --sheet: min(92vw, 670px);
+  }
+  .dawn {
+    height: clamp(186px, 30vw, 270px);
+  }
+  .chronicle-logo h1 {
+    font-size: 5.5vw;
+  }
+  .chronicle-logo p {
+    font-size: 1.5vw;
+  }
+  .genesis-columns,
+  .prologue-columns {
+    grid-template-columns: 1fr;
+    gap: 20px;
+  }
+  .training::before {
+    display: none;
+  }
+  .genesis-controls {
+    grid-template-columns: 1fr 1fr;
+  }
+  .kin-picks button {
+    height: min(21vw, 142px);
+  }
+  .vocation-picks button {
+    justify-content: center;
+    gap: 10px;
+  }
+  .calling-note {
+    min-height: 0;
+  }
+  .prologue-columns,
+  .first-vow,
+  .prologue footer {
+    margin-block: 18px;
+  }
+}
+@media (max-width: 600px) {
+  .genesis {
+    font-size: 13px;
+    --spacing: 10px;
+  }
+  .dawn {
+    height: clamp(195px, 50vw, 245px);
+  }
+  .dawn-art {
+    inset: 0 0 -4%;
+    background-size: auto 100%;
+    background-position: 53% 50%;
+  }
+  .dawn-content {
+    background: linear-gradient(90deg, #031022b5, transparent 65%);
+    width: 100%;
+    padding-left: 4%;
+  }
+  .chronicle-logo h1 {
+    font-size: 7.5vw;
+  }
+  .chronicle-logo p {
+    font-size: 2vw;
+  }
+  .chronicle-star {
+    height: 23px;
+  }
+  .chronicle-star i:nth-child(2) {
+    width: 14px;
+    height: 14px;
+  }
+  .open-save {
+    top: max(10px, env(safe-area-inset-top));
+    font-size: 11px;
+    padding: 6px 10px;
+    gap: 5px;
+  }
+  .open-save svg {
+    width: 13px;
+    height: 13px;
+  }
+  .folio-title {
+    font-size: 17px;
+    gap: 9px;
+  }
+  .folio-title small {
+    font-size: 10px;
+  }
+  .kin-picks button {
+    height: 24vw;
+    font-size: clamp(11px, 3vw, 14px);
+    padding-bottom: 4px;
+  }
+  .kin-picks i {
+    width: 14px;
+    height: 14px;
+    top: 4px;
+    right: 4px;
+  }
+  .kin-info h3 {
+    font-size: 15px;
+  }
+  .kin-info p,
+  .calling-note,
+  .skill-list {
+    font-size: 12px;
+  }
+  .kin-traits {
+    gap: 3px 9px;
+    margin-top: 6px;
+    font-size: 11px;
+  }
+  .kin-traits span {
+    gap: 3px;
+  }
+  .kin-traits svg {
+    display: none;
+  }
+  .vocation-picks button {
+    flex-direction: column;
+    text-align: center;
+    gap: 4px;
+    padding: 8px 2px;
+  }
+  .vocation-picks small {
+    font-size: 10px;
+  }
+  .arsenal button {
+    font-size: 12px;
+  }
+  .arsenal svg,
+  .vocation-picks svg {
+    width: 21px;
+    height: 21px;
+  }
+  .genesis-controls {
+    gap: 14px 10px;
+    grid-template-columns: 1fr 1.06fr;
+  }
+  .genesis-controls > div:nth-child(3),
+  .genesis-controls > .chronicle-action {
+    grid-column: 1/-1;
+  }
+  .year-picks,
+  .hero-field input,
+  #world-seed {
+    font-size: 11px;
+  }
+  .hero-field input {
+    padding-inline: 8px;
+  }
+  .hero-field button {
+    width: 32px;
+  }
+  .prologue header {
+    background-size: auto 100%;
+    background-position: 45% 40%;
+  }
+  .prologue-head {
+    background: linear-gradient(90deg, #06101bde, transparent);
+    width: 100%;
+  }
+  .prologue-head h1 {
+    font-size: 24px;
+  }
+  .prologue-history {
+    max-height: 160px;
+  }
+  .prologue .folio-title small,
+  .prologue footer small {
+    display: none;
+  }
+  .prologue footer {
+    gap: 6px;
+  }
+  .first-vow {
+    font-size: 12px;
+    gap: 10px;
+  }
+  .first-vow [role='img'] {
+    max-width: 48px;
+    max-height: 48px;
+  }
+  .prologue footer .chronicle-action {
+    font-size: 13px;
+    letter-spacing: 0;
+    padding: 0 12px;
+    gap: 7px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .genesis * {
+    transition: none !important;
+  }
+}
+.arsenal .knife-icon {
+  transform: scale(-0.77, 0.77);
+  stroke-width: 2.3;
+}

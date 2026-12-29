@@ -59,20 +59,20 @@ export function LegendsModal({ fullScreen = false }: { fullScreen?: boolean }) {
     >
       <div
         className={`qud-panel border-teal-400/55 flex flex-col overflow-hidden ${
-          fullScreen ? 'w-full h-full max-w-6xl mx-auto' : 'w-full max-w-5xl h-[92dvh] sm:h-[86vh]'
+          fullScreen ? 'w-full h-full max-w-[540px] mx-auto' : 'w-full max-w-[540px] h-[92dvh]'
         }`}
       >
         {/* Header */}
-        <div className="p-4 md:p-5 border-b border-teal-500/35 bg-[#071b22] flex flex-wrap items-center justify-between gap-3">
+        <div className="p-4 border-b border-teal-500/35 bg-[#071b22] flex flex-wrap items-center justify-between gap-2.5">
           <div>
-            <div className="font-numeric text-[11px] tracking-[0.22em] text-lime-400 uppercase font-bold">
-              {fullScreen ? '// 封筆完卷 ・ 傳說模式（Legends Mode）' : '// 世界史冊與怪物圖鑑'}
+            <div className="text-xs tracking-[0.14em] text-lime-400 font-bold">
+              {fullScreen ? '封筆完卷・傳說模式' : '世界史冊與怪物圖鑑'}
             </div>
-            <h2 className="font-chronicle text-2xl font-black text-[#e2f0ec] mt-0.5">
+            <h2 className="font-chronicle text-xl font-black text-[#e2f0ec] mt-0.5">
               《{world.mythos.worldName}》無盡編年史
             </h2>
-            <p className="text-xs font-numeric text-teal-300/80 mt-0.5">
-              Y{world.year}（第 {world.era.number} 紀元・{world.era.name}）｜記事 {world.chronicle.length}｜歷代 {allHeroes.length}｜SEED {world.seed}
+            <p className="text-xs text-teal-300/85 mt-0.5">
+              紀元 {world.year} 年（第 {world.era.number} 紀元・{world.era.name}）｜記事 {world.chronicle.length}｜歷代 {allHeroes.length}｜種子 {world.seed}
             </p>
           </div>
 
@@ -80,30 +80,30 @@ export function LegendsModal({ fullScreen = false }: { fullScreen?: boolean }) {
             <button
               type="button"
               onClick={exportChronicleMd}
-              className="px-3 py-2 bg-teal-400 text-[#051115] border border-lime-300 text-xs font-numeric font-black hover:bg-lime-300 inline-flex items-center gap-1.5 cursor-pointer"
+              className="px-3 py-2 bg-teal-400 text-[#051115] border border-lime-300 text-xs font-black hover:bg-lime-300 inline-flex items-center gap-1.5 cursor-pointer"
             >
-              <Download className="w-3.5 h-3.5" /> 匯出 Markdown 典藏書
+              <Download className="w-3.5 h-3.5" /> 匯出文字典藏書
             </button>
             <button
               type="button"
               onClick={exportWorldJson}
-              className="px-3 py-2 bg-[#040d11] border border-teal-500/45 text-teal-200 text-xs font-numeric hover:border-lime-400 cursor-pointer"
+              className="px-3 py-2 bg-[#040d11] border border-teal-500/45 text-teal-200 text-xs hover:border-lime-400 cursor-pointer"
             >
-              匯出 JSON
+              匯出存檔
             </button>
             {fullScreen ? (
               <>
                 <button
                   type="button"
                   onClick={resumeFromLegends}
-                  className="px-3.5 py-2 bg-lime-950/60 border border-lime-400 text-lime-200 text-xs font-numeric font-bold hover:bg-lime-900/60 cursor-pointer"
+                  className="px-3.5 py-2 bg-lime-950/60 border border-lime-400 text-lime-200 text-xs font-bold hover:bg-lime-900/60 cursor-pointer"
                 >
                   再度投身此世 →
                 </button>
                 <button
                   type="button"
                   onClick={resetToGenesis}
-                  className="px-3 py-2 bg-[#040d11] border border-rose-500/50 text-rose-300 text-xs font-numeric hover:bg-rose-950/40 inline-flex items-center gap-1 cursor-pointer"
+                  className="px-3 py-2 bg-[#040d11] border border-rose-500/50 text-rose-300 text-xs hover:bg-rose-950/40 inline-flex items-center gap-1 cursor-pointer"
                 >
                   <RotateCcw className="w-3.5 h-3.5" /> 新世界
                 </button>
@@ -111,6 +111,7 @@ export function LegendsModal({ fullScreen = false }: { fullScreen?: boolean }) {
             ) : (
               <button
                 type="button"
+                aria-label="關閉世界史書"
                 onClick={() => setShowLegendsOverlay(false)}
                 className="p-2 bg-[#040d11] border border-teal-500/45 text-teal-200 hover:border-lime-400 cursor-pointer"
               >
@@ -120,8 +121,8 @@ export function LegendsModal({ fullScreen = false }: { fullScreen?: boolean }) {
           </div>
         </div>
 
-        {/* 6 Tabs */}
-        <div className="grid grid-cols-3 md:grid-cols-6 border-b border-teal-500/30 text-xs font-numeric bg-[#040d11]">
+        {/* 6 Tabs (Mobile 2x3) */}
+        <div className="grid grid-cols-3 border-b border-teal-500/30 text-xs bg-[#040d11]">
           {(
             [
               ['mythos', '神話與巨獸', Sparkles],
@@ -158,7 +159,7 @@ export function LegendsModal({ fullScreen = false }: { fullScreen?: boolean }) {
                 <p className="text-sm text-[#d6e8e4] leading-relaxed">{world.mythos.creationMyth}</p>
               </div>
 
-              <div className="grid md:grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 gap-3">
                 {world.mythos.deities.map((d) => {
                   const rival = world.mythos.deities.find((x) => x.id === d.rivalDeityId);
                   const devotion = world.hero.reputation.deityDevotion[d.id] ?? 0;
@@ -188,7 +189,7 @@ export function LegendsModal({ fullScreen = false }: { fullScreen?: boolean }) {
                 <div className="font-numeric font-bold text-base text-rose-400 flex items-center gap-1.5">
                   <Flame className="w-4 h-4" /> 遠古泰坦與程序化「遺忘巨獸」（{world.mythos.titans.length}）
                 </div>
-                <div className="grid md:grid-cols-2 gap-3">
+                <div className="grid grid-cols-1 gap-3">
                   {world.mythos.titans.map((t) => {
                     const b = world.bestiary[t.id];
                     return (
@@ -203,13 +204,13 @@ export function LegendsModal({ fullScreen = false }: { fullScreen?: boolean }) {
                               {t.name}（{t.epithet}）
                             </span>
                             <span
-                              className={`px-1.5 py-0.5 text-[10px] font-numeric font-bold ${
+                              className={`px-1.5 py-0.5 text-[11px] font-bold ${
                                 t.status === 'slain'
                                   ? 'bg-lime-900/60 text-lime-300'
                                   : 'bg-rose-900/70 text-rose-200'
                               }`}
                             >
-                              {t.status === 'slain' ? `Y${t.slainYear}斬殺` : `[${t.hex.q},${t.hex.r}]`}
+                              {t.status === 'slain' ? `第 ${t.slainYear} 年斬殺` : `[${t.hex.q},${t.hex.r}]`}
                             </span>
                           </div>
                           <div className="text-teal-100/85">
@@ -263,10 +264,10 @@ export function LegendsModal({ fullScreen = false }: { fullScreen?: boolean }) {
                   <div key={c.id} className="qud-inset p-3 flex items-start justify-between gap-3">
                     <div className="space-y-1">
                       <div className="flex flex-wrap items-center gap-2 text-xs">
-                        <span className="font-numeric px-1.5 py-0.5 bg-teal-400/15 text-lime-300 font-bold">
-                          Y{c.year}
+                        <span className="px-1.5 py-0.5 bg-teal-400/15 text-lime-300 font-bold">
+                          第 {c.year} 年
                         </span>
-                        <span className="text-teal-500 font-numeric">{c.eraName}</span>
+                        <span className="text-teal-500">{c.eraName}</span>
                         <span className="font-bold text-[#e2f0ec] text-sm">{c.title}</span>
                       </div>
                       <p className="text-xs text-teal-100/80 leading-relaxed">{c.summary}</p>
@@ -289,18 +290,18 @@ export function LegendsModal({ fullScreen = false }: { fullScreen?: boolean }) {
           {tab === 'factions' && (
             <div className="space-y-5">
               <div className="space-y-2">
-                <div className="font-numeric font-bold text-base text-[#f4a261]">
-                  // 世界危機進度鐘（PROGRESS CLOCKS）
+                <div className="font-bold text-base text-[#f4a261]">
+                  世界危機進度鐘
                 </div>
-                <div className="grid md:grid-cols-2 gap-3">
+                <div className="grid grid-cols-1 gap-3">
                   {world.threats
                     .filter((t) => t.status === 'active')
                     .map((t) => (
                       <div key={t.id} className="bg-[#1b1111] border border-[#e87a5d]/60 p-3.5 space-y-2 text-xs">
                         <div className="flex items-center justify-between">
                           <span className="font-bold text-[#e2f0ec]">{t.name}</span>
-                          <span className="font-numeric text-rose-400 font-bold">
-                            CLOCK {t.clock}/{t.maxClock}
+                          <span className="text-rose-400 font-bold">
+                            進度 {t.clock}/{t.maxClock}
                           </span>
                         </div>
                         <div className="flex gap-1">
@@ -318,15 +319,15 @@ export function LegendsModal({ fullScreen = false }: { fullScreen?: boolean }) {
               </div>
 
               <div className="space-y-2">
-                <div className="font-numeric font-bold text-base text-rose-400">
-                  // 活體戰爭與歷史戰役 ({world.wars.length})
+                <div className="font-bold text-base text-rose-400">
+                  活體戰爭與歷史戰役（{world.wars.length}）
                 </div>
                 {world.wars.length === 0 ? (
                   <div className="text-xs text-teal-400 qud-inset p-3">
                     目前各大異質勢力處於脆弱休戰期，隨時間推進與神祇宿怨，新戰火隨時爆發！
                   </div>
                 ) : (
-                  <div className="grid md:grid-cols-2 gap-3">
+                  <div className="grid grid-cols-1 gap-3">
                     {world.wars
                       .slice()
                       .reverse()
@@ -334,10 +335,10 @@ export function LegendsModal({ fullScreen = false }: { fullScreen?: boolean }) {
                         <div key={w.id} className="qud-inset border-rose-500/45 p-3.5 text-xs space-y-1">
                           <div className="flex justify-between font-bold text-rose-300">
                             <span>{w.name}</span>
-                            <span className="font-numeric">{w.status === 'active' ? '激戰中' : '已落幕'}</span>
+                            <span>{w.status === 'active' ? '激戰中' : '已落幕'}</span>
                           </div>
-                          <div className="text-teal-400 font-numeric">
-                            Y{w.startedYear} ｜ 戰線 [{w.frontHex.q},{w.frontHex.r}] → {w.targetSiteName} ｜ 傷亡 ~{w.casualties}
+                          <div className="text-teal-400">
+                            第 {w.startedYear} 年 ｜ 戰線 [{w.frontHex.q},{w.frontHex.r}] → {w.targetSiteName} ｜ 傷亡約 {w.casualties}
                           </div>
                           {w.outcomeSummary && <p className="text-lime-300">{w.outcomeSummary}</p>}
                         </div>
@@ -347,10 +348,10 @@ export function LegendsModal({ fullScreen = false }: { fullScreen?: boolean }) {
               </div>
 
               <div className="space-y-2">
-                <div className="font-numeric font-bold text-base text-teal-300">
-                  // 異質種族勢力譜系（含失落王朝）
+                <div className="font-bold text-base text-teal-300">
+                  異質種族勢力譜系（含失落王朝）
                 </div>
-                <div className="grid md:grid-cols-2 gap-3">
+                <div className="grid grid-cols-1 gap-3">
                   {world.factions.map((f) => {
                     const deity = world.mythos.deities.find((d) => d.id === f.patronDeityId);
                     return (
@@ -366,14 +367,14 @@ export function LegendsModal({ fullScreen = false }: { fullScreen?: boolean }) {
                             <span className="font-bold text-sm" style={{ color: f.color }}>
                               {f.name}
                             </span>
-                            <span className="text-[10px] font-numeric px-1.5 py-0.5 bg-[#091b21] text-teal-200">
-                              {f.isExtinct ? `滅亡 Y${f.extinctYear}` : `國力 ${f.power}`}
+                            <span className="text-[11px] px-1.5 py-0.5 bg-[#091b21] text-teal-200">
+                              {f.isExtinct ? `第 ${f.extinctYear} 年滅亡` : `國力 ${f.power}`}
                             </span>
                           </div>
                           <div className="text-teal-400">
                             {RACES[f.primaryRace].name}・{f.ethosLabel}・信奉 {deity?.name ?? '古神'}・{f.rulerName}
                           </div>
-                          <div className="text-[#e2f0ec] font-numeric">
+                          <div className="text-[#e2f0ec]">
                             聲望：{f.playerReputation >= 0 ? `+${f.playerReputation}` : f.playerReputation}
                           </div>
                         </div>
@@ -386,22 +387,22 @@ export function LegendsModal({ fullScreen = false }: { fullScreen?: boolean }) {
           )}
 
           {tab === 'artifacts' && (
-            <div className="grid md:grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 gap-3">
               {Object.values(world.artifacts).map((art) => (
                 <div key={art.id} className="qud-inset border-fuchsia-400/50 p-4 space-y-2 text-xs">
                   <div className="flex items-center justify-between">
                     <span className="font-chronicle font-bold text-base text-fuchsia-300">【{art.name}】</span>
-                    <span className="font-numeric text-[#f4a261]">
+                    <span className="text-[#f4a261]">
                       攻+{art.attackBonus} 防+{art.defenseBonus}
                     </span>
                   </div>
-                  <div className="text-teal-400 font-numeric">
-                    鍛造：{art.creatorName}（Y{art.createdYear}）
+                  <div className="text-teal-400">
+                    鍛造：{art.creatorName}（第 {art.createdYear} 年）
                   </div>
                   {art.specialPower && <div className="text-lime-300">異能：{art.specialPower}</div>}
                   {art.curseDescription && <div className="text-fuchsia-300">代價：{art.curseDescription}</div>}
                   <div className="border-t border-teal-900 pt-2 space-y-1">
-                    <div className="text-[10px] font-numeric text-teal-400 uppercase font-bold">// PROVENANCE 流轉履歷</div>
+                    <div className="text-[11px] text-teal-400 font-bold">流轉履歷</div>
                     {art.provenance.map((p, idx) => (
                       <div key={idx} className="text-teal-100/85">
                         • {p}
@@ -416,25 +417,25 @@ export function LegendsModal({ fullScreen = false }: { fullScreen?: boolean }) {
           {tab === 'lineage' && (
             <div className="space-y-3">
               {allHeroes.map((h) => (
-                <div key={h.id} className="qud-inset p-4 flex items-start justify-between gap-4">
-                  <div className="flex items-start gap-3.5">
-                    <RaceCrest race={h.race} size={54} />
+                <div key={h.id} className="qud-inset p-4 flex items-start justify-between gap-3">
+                  <div className="flex items-start gap-3">
+                    <RaceCrest race={h.race} size={50} />
                     <div className="space-y-1 text-xs">
                       <div className="flex flex-wrap items-center gap-2">
-                        <span className="px-2 py-0.5 bg-teal-400/20 text-lime-300 font-numeric font-bold">
-                          GEN-{h.generation}
+                        <span className="px-2 py-0.5 bg-teal-400/20 text-lime-300 font-bold">
+                          第 {h.generation} 世代
                         </span>
                         <span className="font-chronicle font-bold text-base text-[#e2f0ec]">{h.name}</span>
-                        <span className="text-teal-400 font-numeric">
-                          {RACES[h.race].name}・{CLASSES[h.classId].name}・LV.{h.level}
+                        <span className="text-teal-400">
+                          {RACES[h.race].name}・{CLASSES[h.classId].name}・等級 {h.level}
                         </span>
                       </div>
                       <div className={h.status === 'active' ? 'text-lime-300' : 'text-rose-300'}>
                         {h.status === 'active'
                           ? `現役冒險中（${h.age} 歲）`
-                          : `Y${h.deathYear} 結局：${h.deathCause}（享年 ${h.age} 歲）`}
+                          : `第 ${h.deathYear} 年結局：${h.deathCause}（享年 ${h.age} 歲）`}
                       </div>
-                      <div className="text-teal-200/85 font-numeric">
+                      <div className="text-teal-200/85">
                         斬敵 {h.kills} ｜ 地城 {h.dungeonsCleared} ｜ 名望 {h.reputation.renown} ｜ 【{h.weapon.name}】
                       </div>
                       {h.scars.length > 0 && (
@@ -449,7 +450,7 @@ export function LegendsModal({ fullScreen = false }: { fullScreen?: boolean }) {
                     <button
                       type="button"
                       onClick={() => flyTo(h.deathHex!)}
-                      className="shrink-0 px-2.5 py-1.5 bg-fuchsia-950/50 border border-fuchsia-400/50 text-fuchsia-200 text-xs font-numeric inline-flex items-center gap-1 cursor-pointer"
+                      className="shrink-0 px-2.5 py-1.5 bg-fuchsia-950/50 border border-fuchsia-400/50 text-fuchsia-200 text-xs inline-flex items-center gap-1 cursor-pointer"
                     >
                       <MapPin className="w-3.5 h-3.5" /> 定位遺跡
                     </button>
@@ -460,7 +461,7 @@ export function LegendsModal({ fullScreen = false }: { fullScreen?: boolean }) {
           )}
 
           {tab === 'bestiary' && (
-            <div className="grid md:grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 gap-3">
               {Object.values(world.bestiary)
                 .sort((a, b) => b.tier - a.tier)
                 .map((b) => {
@@ -476,8 +477,8 @@ export function LegendsModal({ fullScreen = false }: { fullScreen?: boolean }) {
                       <div className="min-w-0 flex-1 space-y-1">
                         <div className="flex items-center justify-between gap-2">
                           <span className="font-bold text-[#e2f0ec] text-sm">{b.name}</span>
-                          <span className="font-numeric text-[10px] px-1.5 py-0.5 bg-[#091b21] border border-teal-500/35 text-[#f4a261]">
-                            Tier {b.tier}
+                          <span className="text-[11px] px-1.5 py-0.5 bg-[#091b21] border border-teal-500/35 text-[#f4a261]">
+                            {b.tier} 階
                           </span>
                         </div>
                         <p className="text-teal-100/80 leading-relaxed">{b.description}</p>

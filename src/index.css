@@ -1,23 +1,35 @@
-@import "tailwindcss";
+@import 'tailwindcss';
+
+@theme {
+  --color-teal-100: #e1f0ee;
+  --color-teal-200: #bbd7db;
+  --color-teal-300: #9bd4ce;
+  --color-teal-400: #86c4ba;
+  --color-teal-500: #63989c;
+  --color-teal-600: #537887;
+  --color-teal-700: #375569;
+  --color-teal-800: #2e4857;
+  --color-teal-900: #203646;
+  --color-teal-950: #152534;
+  --color-lime-100: #ffefd7;
+  --color-lime-200: #ffe1a6;
+  --color-lime-300: #ffd588;
+  --color-lime-400: #efc477;
+  --color-lime-500: #b18b42;
+  --color-lime-900: #503a21;
+  --color-lime-950: #322617;
+  --color-fuchsia-300: #cfabe6;
+  --color-fuchsia-400: #c498da;
+}
 
 @layer base {
   :root {
-    --font-serif: "Noto Serif TC", Georgia, serif;
-    --font-sans: "Noto Sans TC", system-ui, -apple-system, sans-serif;
-    --font-mono: "JetBrains Mono", ui-monospace, monospace;
+    --font-serif: 'Noto Serif TC', Georgia, serif;
+    --font-sans: 'Noto Sans TC', system-ui, -apple-system, sans-serif;
+    --font-mono: 'JetBrains Mono', ui-monospace, monospace;
 
-    --qud-void: #061317;
-    --qud-panel: #091b21;
-    --qud-surface: #0e262e;
-    --qud-deep: #040d11;
-    --qud-teal: #2dd4bf;
-    --qud-teal-dim: #174b56;
-    --qud-lime: #a3e635;
-    --qud-rust: #e87a5d;
-    --qud-ochre: #f4a261;
-    --qud-magenta: #e879f9;
-    --qud-crimson: #ff4d6d;
-    --qud-bone: #e2f0ec;
+    --qud-void: #080f19;
+    --qud-bone: #f2ead5;
   }
 
   body {
@@ -50,62 +62,121 @@
   padding-top: env(safe-area-inset-top, 0px);
 }
 
-/* Oxidized verdigris scrollbars */
+:focus-visible {
+  outline: 2px solid #ffda8f;
+  outline-offset: 2px;
+}
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
 }
-
 ::-webkit-scrollbar-track {
-  background: #040d11;
+  background: #09121d;
 }
-
 ::-webkit-scrollbar-thumb {
-  background: rgba(45, 212, 191, 0.35);
+  background: #4b6272;
 }
-
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(163, 230, 53, 0.65);
+  background: #ba975b;
 }
-
-/* Caves of Qud razor-sharp terminal & oxidized chrome frames */
 .qud-panel {
-  background: linear-gradient(180deg, rgba(10, 29, 35, 0.97) 0%, rgba(6, 19, 23, 0.99) 100%);
-  border: 1px solid rgba(45, 212, 191, 0.34);
+  background: linear-gradient(135deg, #142537fa, #0c1724fc 65%);
+  border: 1px solid #a8916369;
+  border-radius: 4px;
   box-shadow:
-    inset 0 0 0 1px rgba(4, 13, 17, 0.9),
-    inset 0 1px 0 rgba(94, 234, 212, 0.14),
-    0 10px 28px rgba(0, 0, 0, 0.65);
+    inset 0 0 0 2px #09111c,
+    0 12px 32px #0008;
 }
-
 .qud-inset {
-  background-color: rgba(4, 13, 17, 0.86);
-  border: 1px solid rgba(23, 75, 86, 0.85);
+  background: #08131ee6;
+  border: 1px solid #344456;
 }
-
 .qud-card {
-  background-color: rgba(11, 31, 38, 0.82);
-  border: 1px solid rgba(45, 212, 191, 0.24);
-  transition: border-color 120ms ease, background-color 120ms ease;
+  background: #152232;
+  border: 1px solid #35475a;
+  transition:
+    border-color 0.15s,
+    background-color 0.15s;
 }
-
 .qud-card:hover {
-  border-color: rgba(45, 212, 191, 0.65);
-  background-color: rgba(16, 44, 53, 0.9);
+  border-color: #978057;
+  background: #1e2e42;
 }
-
 .qud-divider {
   height: 1px;
-  background: linear-gradient(90deg, transparent, rgba(45, 212, 191, 0.45), rgba(232, 122, 93, 0.35), transparent);
+  background: linear-gradient(90deg, transparent, #886c44, transparent);
 }
-
-/* Subtle CRT / salt-phosphor texture overlay (non-blocking) */
-.qud-scanlines {
-  background-image: repeating-linear-gradient(
-    0deg,
-    rgba(0, 0, 0, 0.14) 0px,
-    rgba(0, 0, 0, 0.14) 1px,
-    transparent 1px,
-    transparent 3px
-  );
+.realm-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 54px;
+  padding: 0 18px;
+  background: linear-gradient(100deg, #142436, #0b1621 60%);
+  color: #c0cdda;
+  border-bottom: 1px solid #9477488c;
+}
+.realm-header button {
+  cursor: pointer;
+  min-height: 34px;
+  border-radius: 3px;
+  color: #c5d2de;
+  align-items: center;
+  padding: 6px 10px;
+  gap: 7px;
+  font-size: 12px;
+}
+.realm-header button:hover {
+  color: #ffe7b1;
+  background: #a881442b;
+}
+.realm-header .volume {
+  padding-inline: 7px;
+}
+.realm-header .open-history {
+  color: #efc477;
+  border: 1px solid #94774875;
+}
+.realm-header .retire {
+  color: #cebfaa;
+}
+.realm-title {
+  font: 700 19px var(--font-serif);
+  letter-spacing: 0.08em;
+  color: #f2d79f;
+}
+.realm-season {
+  color: #aac5c6;
+  font-size: 12px;
+}
+.realm-date {
+  padding: 0 12px;
+  border-left: 1px solid #8a7359a6;
+  font-size: 13px;
+  color: #ddd5c6;
+}
+.realm-nav {
+  border-top: 1px solid #5b4e37;
+  background: #111e2b;
+}
+@media (max-width: 639px) {
+  .realm-header {
+    padding: 0 8px;
+    gap: 5px;
+    min-height: 46px;
+  }
+  .realm-title {
+    font-size: 15px;
+  }
+  .realm-header button {
+    font-size: 12px;
+    padding: 4px;
+    gap: 4px;
+  }
+  .realm-date {
+    padding: 0;
+    border: none;
+    font-size: 11px;
+  }
 }
